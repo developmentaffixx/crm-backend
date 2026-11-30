@@ -587,6 +587,64 @@ exports.getUnifiedNotifications = async (req, res) => {
       }
     }
 
+    // ─── Sales Calendar: meetings that need an action from this user ────────────
+    // One entry per meeting, showing the most urgent thing to do next.
+    try {
+      const H = require('../helpers/salesMeetingAlerts');
+      const today = H.todayIST();
+      const tomorrow = H.addDaysYMD(today, 1);
+      const [rows] = await db.query(
+        `SELECT sm.id, sm.meeting_date, sm.slot, sm.start_time, sm.title, sm.created_by, sm.attendee_id,
+                sm.outcome, sm.accept_status, sm.assigned_at, sm.prep_completed_at, sm.completed_at,
+                sm.report_submitted_at, sm.post_message_sent_at,
+                l.name AS lead_name, l.business_name AS lead_business
+           FROM sales_meetings sm
+           LEFT JOIN leads l ON l.id = sm.lead_id AND l.deleted = 0
+          WHERE sm.deleted = 0 AND sm.meeting_date >= DATE_SUB(?, INTERVAL 14 DAY)
+            AND (sm.attendee_id = ? OR sm.created_by = ?)
+          ORDER BY sm.meeting_date ASC LIMIT 200`,
+        [today, userId, userId]
+      );
+
+      rows.forEach((r) => {
+        const date = String(r.meeting_date).slice(0, 10);
+        const mine = r.attendee_id === userId;
+        const pending = r.outcome === 'pending';
+        let priority = null;
+        let message = null;
+
+        if (pending && r.accept_status === 'pending' && mine) {
+          priority = 'high'; message = 'Waiting for you to accept or reject';
+        } else if (pending && r.accept_status === 'rejected' && r.created_by === userId) {
+          priority = 'high'; message = 'Rejected by the Closer. Reassign it';
+        } else if (r.completed_at && !r.report_submitted_at && mine) {
+          priority = 'high'; message = 'Meeting report pending';
+        } else if (r.report_submitted_at && r.assigned_at && !r.post_message_sent_at && mine) {
+          priority = 'medium'; message = 'Confirm the post-meeting message you sent';
+        } else if (pending && r.accept_status === 'accepted' && r.assigned_at && !r.prep_completed_at
+          && mine && date >= today && date <= H.addDaysYMD(today, 2)) {
+          priority = 'medium'; message = 'Preparation not complete';
+        } else if (pending && r.accept_status !== 'rejected' && (date === today || date === tomorrow)) {
+          priority = 'medium'; message = date === today ? 'Meeting today' : 'Meeting tomorrow';
+        }
+        if (!priority) return;
+
+        notifications.push({
+          id: `sales-meeting-${r.id}`,
+          category: 'meeting',
+          priority,
+          title: r.lead_business || r.lead_name || r.title || 'Sales meeting',
+          subtitle: H.fmtWhen(r),
+          message,
+          link: '/revenue/meetings',
+          date: r.meeting_date,
+          days_overdue: 0,
+        });
+      });
+    } catch (smErr) {
+      if (smErr.code !== 'ER_NO_SUCH_TABLE') console.error('Sales meeting notifications error:', smErr.message);
+    }
+
     // ─── Sort: high priority first, then by date ────────────────────────────────
     const priorityOrder = { high: 0, medium: 1, low: 2 };
     notifications.sort((a, b) => {

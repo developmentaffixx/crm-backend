@@ -1,5 +1,6 @@
 const { validationResult } = require('express-validator');
 const db = require('../config/db');
+const A = require('../helpers/leadAccess');
 
 /**
  * GET /api/leads/dropdown
@@ -66,9 +67,17 @@ async function generateLeadId(connection, customDate) {
  */
 exports.list = async (req, res) => {
   try {
-    const { temperature, source, status, search, industry, assigned_to, date_from, date_to, lead_stage, page = 1, limit = 50, sortBy = 'created_at', sortOrder = 'desc' } = req.query;
+    const { temperature, source, status, search, industry, assigned_to, date_from, date_to, lead_stage, queue, created_on, created_hour, created_by, page = 1, limit = 50, sortBy = 'created_at', sortOrder = 'desc' } = req.query;
     let where = 'l.deleted = 0';
     const params = [];
+
+    // Work queue (Unassigned / Fresh / Due today / Overdue / Waiting)
+    if (queue) {
+      const cond = A.queueConditions(A.todayIST())[queue];
+      if (!cond) return res.status(400).json({ message: 'Invalid queue' });
+      where += ` AND ${cond.sql}`;
+      params.push(...cond.params);
+    }
 
     if (temperature) { where += ' AND l.temperature = ?'; params.push(temperature); }
     if (source)      { where += ' AND l.source = ?';      params.push(source); }
@@ -76,6 +85,12 @@ exports.list = async (req, res) => {
     if (industry)    { where += ' AND l.industry = ?';    params.push(industry); }
     if (lead_stage)  { where += ' AND l.lead_stage = ?';  params.push(lead_stage); }
     if (assigned_to) { where += ' AND l.assigned_to = ?'; params.push(assigned_to); }
+    // Drill-down from the hourly lead count: who created it, on which day, in which hour
+    if (created_by && A.toIntOrNull(created_by)) { where += ' AND l.created_by = ?'; params.push(A.toIntOrNull(created_by)); }
+    if (created_on && /^\d{4}-\d{2}-\d{2}$/.test(created_on)) { where += ' AND DATE(l.created_at) = ?'; params.push(created_on); }
+    if (created_hour !== undefined && created_hour !== '' && /^\d{1,2}$/.test(String(created_hour))) {
+      where += ' AND HOUR(l.created_at) = ?'; params.push(Number(created_hour));
+    }
     if (date_from)   { where += ' AND DATE(l.created_at) >= ?'; params.push(date_from); }
     if (date_to)     { where += ' AND DATE(l.created_at) <= ?'; params.push(date_to); }
     if (search) {
@@ -84,40 +99,22 @@ exports.list = async (req, res) => {
       params.push(s, s, s, s, s);
     }
 
-    // Non-admin: check permission scope
-    if (!req.user.is_admin) {
-      let canView = 0;
-      const [userOverride] = await db.query(
-        'SELECT can_view FROM user_permissions WHERE user_id = ? AND module = ?',
-        [req.user.id, 'revenue']
-      );
-      if (userOverride.length > 0) {
-        canView = userOverride[0].can_view;
-      } else {
-        const [userRole] = await db.query('SELECT role_id FROM users WHERE id = ?', [req.user.id]);
-        if (userRole.length > 0 && userRole[0].role_id) {
-          const [rolePerms] = await db.query(
-            'SELECT can_view FROM role_permissions WHERE role_id = ? AND module = ?',
-            [userRole[0].role_id, 'revenue']
-          );
-          if (rolePerms.length > 0) canView = rolePerms[0].can_view;
-        }
-      }
-
-      if (canView < 2) {
-        where += ' AND (l.assigned_to = ? OR l.created_by = ?)';
-        params.push(req.user.id, req.user.id);
-      }
-    }
+    // Non-admin: own leads (assigned / created / Closer of a meeting on the lead), or all with "All" level
+    const scope = await A.leadScope(req.user);
+    where += scope.sql;
+    params.push(...scope.params);
 
     // Validate sortBy to prevent SQL injection
     const allowedSortColumns = ['created_at', 'name', 'business_name', 'status', 'temperature', 'source', 'lead_id', 'assigned_to'];
     const safeSortBy = allowedSortColumns.includes(sortBy) ? sortBy : 'created_at';
     const safeSortOrder = sortOrder.toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
+    // Queue conditions look at each lead's latest follow-up, so join it for every query below
+    const fromSql = `leads l ${A.LATEST_FOLLOW_UP_JOIN}`;
+
     // Get total count for pagination
     const [countResult] = await db.query(
-      `SELECT COUNT(*) AS total FROM leads l WHERE ${where}`,
+      `SELECT COUNT(*) AS total FROM ${fromSql} WHERE ${where}`,
       params
     );
     const total = countResult[0].total;
@@ -129,7 +126,7 @@ exports.list = async (req, res) => {
         SUM(CASE WHEN l.temperature = 'hot' THEN 1 ELSE 0 END) AS hot,
         SUM(CASE WHEN l.temperature = 'warm' THEN 1 ELSE 0 END) AS warm,
         SUM(CASE WHEN l.temperature = 'cold' THEN 1 ELSE 0 END) AS cold
-       FROM leads l WHERE ${where}`,
+       FROM ${fromSql} WHERE ${where}`,
       params
     );
     const summary = {
@@ -147,8 +144,9 @@ exports.list = async (req, res) => {
     const [rows] = await db.query(
       `SELECT l.*,
               CONCAT(u_assigned.first_name, ' ', u_assigned.last_name) AS assigned_to_name,
-              CONCAT(u_created.first_name,  ' ', u_created.last_name)  AS created_by_name
-       FROM leads l
+              CONCAT(u_created.first_name,  ' ', u_created.last_name)  AS created_by_name,
+              (SELECT COUNT(*) FROM lead_swot s WHERE s.lead_id = l.id) AS research_points
+       FROM ${fromSql}
        LEFT JOIN users u_assigned ON u_assigned.id = l.assigned_to
        LEFT JOIN users u_created  ON u_created.id  = l.created_by
        WHERE ${where}
@@ -156,6 +154,13 @@ exports.list = async (req, res) => {
        LIMIT ? OFFSET ?`,
       [...params, limitNum, offset]
     );
+
+    // Tell the page which leads are held to the research-points rule
+    const gate = await A.getResearchGateFrom();
+    rows.forEach((r) => {
+      r.research_points = Number(r.research_points) || 0;
+      r.research_required = A.isResearchRequired(r, gate) ? 1 : 0;
+    });
 
     return res.json({
       leads: rows,
@@ -169,6 +174,89 @@ exports.list = async (req, res) => {
     });
   } catch (err) {
     console.error('Leads list error:', err);
+    return res.status(500).json({ message: err.message || 'Server error' });
+  }
+};
+
+/**
+ * GET /api/leads/queues
+ * Counts for the work queues, limited to the leads this user may see.
+ */
+exports.queues = async (req, res) => {
+  try {
+    const conds = A.queueConditions(A.todayIST());
+    const scope = await A.leadScope(req.user);
+
+    const selects = A.QUEUE_KEYS.map((k) => `COALESCE(SUM(CASE WHEN ${conds[k].sql} THEN 1 ELSE 0 END), 0) AS ${k}`);
+    const params = [...A.QUEUE_KEYS.flatMap((k) => conds[k].params), ...scope.params];
+
+    const [rows] = await db.query(
+      `SELECT ${selects.join(', ')}
+         FROM leads l ${A.LATEST_FOLLOW_UP_JOIN}
+        WHERE l.deleted = 0${scope.sql}`,
+      params
+    );
+
+    const counts = {};
+    A.QUEUE_KEYS.forEach((k) => { counts[k] = Number(rows[0]?.[k]) || 0; });
+    return res.json({ counts });
+  } catch (err) {
+    console.error('Lead queues error:', err);
+    return res.status(500).json({ message: err.message || 'Server error' });
+  }
+};
+
+/**
+ * GET /api/leads/hourly?date=YYYY-MM-DD
+ * How many leads each person created in each hour of the day (default: today, IST).
+ * Admins and coordinators only. Hours 9 AM to 6 PM get a column each; anything outside goes to "other".
+ */
+const WORK_HOURS = [9, 10, 11, 12, 13, 14, 15, 16, 17];
+
+exports.hourly = async (req, res) => {
+  try {
+    if (!(await A.canAssignLeads(req.user))) {
+      return res.status(403).json({ message: 'Only a coordinator or admin can see the hourly lead count' });
+    }
+
+    const date = req.query.date || A.todayIST();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ message: 'date must be YYYY-MM-DD' });
+
+    const scope = await A.leadScope(req.user);
+    const [rows] = await db.query(
+      `SELECT l.created_by AS user_id, HOUR(l.created_at) AS hr, COUNT(*) AS cnt,
+              CONCAT(u.first_name, ' ', u.last_name) AS name
+         FROM leads l LEFT JOIN users u ON u.id = l.created_by
+        WHERE l.deleted = 0 AND DATE(l.created_at) = ?${scope.sql}
+        GROUP BY l.created_by, HOUR(l.created_at), u.first_name, u.last_name`,
+      [date, ...scope.params]
+    );
+
+    const people = new Map();
+    const totals = { hours: Object.fromEntries(WORK_HOURS.map(h => [h, 0])), other: 0, total: 0 };
+    rows.forEach((r) => {
+      if (!people.has(r.user_id)) {
+        people.set(r.user_id, {
+          user_id: r.user_id, name: r.name || `User #${r.user_id}`,
+          hours: Object.fromEntries(WORK_HOURS.map(h => [h, 0])), other: 0, total: 0,
+        });
+      }
+      const p = people.get(r.user_id);
+      const n = Number(r.cnt);
+      if (WORK_HOURS.includes(r.hr)) { p.hours[r.hr] += n; totals.hours[r.hr] += n; }
+      else { p.other += n; totals.other += n; }
+      p.total += n;
+      totals.total += n;
+    });
+
+    return res.json({
+      date,
+      hours: WORK_HOURS,
+      people: [...people.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)),
+      totals,
+    });
+  } catch (err) {
+    console.error('Leads hourly error:', err);
     return res.status(500).json({ message: err.message || 'Server error' });
   }
 };
@@ -193,29 +281,9 @@ exports.getOne = async (req, res) => {
 
     const lead = rows[0];
 
-    // Non-admin access check
-    if (!req.user.is_admin && lead.assigned_to !== req.user.id && lead.created_by !== req.user.id) {
-      let canView = 0;
-      const [userOverride] = await db.query(
-        'SELECT can_view FROM user_permissions WHERE user_id = ? AND module = ?',
-        [req.user.id, 'revenue']
-      );
-      if (userOverride.length > 0) {
-        canView = userOverride[0].can_view;
-      } else {
-        const [userRole] = await db.query('SELECT role_id FROM users WHERE id = ?', [req.user.id]);
-        if (userRole.length > 0 && userRole[0].role_id) {
-          const [rolePerms] = await db.query(
-            'SELECT can_view FROM role_permissions WHERE role_id = ? AND module = ?',
-            [userRole[0].role_id, 'revenue']
-          );
-          if (rolePerms.length > 0) canView = rolePerms[0].can_view;
-        }
-      }
-
-      if (canView < 2) {
-        return res.status(403).json({ message: 'Access denied' });
-      }
+    // Non-admin access check (own lead, "All" level, or the Closer of a meeting on this lead)
+    if (!(await A.canViewLead(req.user, lead))) {
+      return res.status(403).json({ message: 'Access denied' });
     }
 
     // Fetch social links
@@ -244,6 +312,33 @@ exports.getOne = async (req, res) => {
     );
     lead.status_history = statusHistory;
 
+    // Who owned this lead, and who changed it
+    try {
+      const [assignHistory] = await db.query(
+        `SELECT h.id, h.reason, h.changed_at,
+                CONCAT(uf.first_name, ' ', uf.last_name) AS from_name,
+                CONCAT(ut.first_name, ' ', ut.last_name) AS to_name,
+                CONCAT(ub.first_name, ' ', ub.last_name) AS changed_by_name
+           FROM lead_assignment_history h
+           LEFT JOIN users uf ON uf.id = h.from_user_id
+           LEFT JOIN users ut ON ut.id = h.to_user_id
+           LEFT JOIN users ub ON ub.id = h.changed_by
+          WHERE h.lead_id = ?
+          ORDER BY h.changed_at DESC, h.id DESC`,
+        [lead.id]
+      );
+      lead.assignment_history = assignHistory;
+    } catch (histErr) {
+      if (histErr.code !== 'ER_NO_SUCH_TABLE') throw histErr;
+      lead.assignment_history = [];
+    }
+
+    // Research points (the "Talk" points) and whether the 5-point rule applies to this lead
+    const counts = await A.researchCounts([lead.id]);
+    lead.research_points = counts.get(lead.id) || 0;
+    lead.research_required = A.isResearchRequired(lead, await A.getResearchGateFrom()) ? 1 : 0;
+    lead.research_points_needed = A.RESEARCH_POINTS_REQUIRED;
+
     return res.json(lead);
   } catch (err) {
     console.error('Lead getOne error:', err);
@@ -262,11 +357,41 @@ exports.create = async (req, res) => {
     name, business_name, industry, service_required, budget_min, budget_max, no_budget_idea,
     purpose_of_services, phone, email, address, country, state, city, zip_code,
     temperature, source, status, current_marketing_status, assigned_to, social_links,
-    resource, initial_followup, created_at,
-    lead_stage, lead_score, expected_revenue, next_action, interested_services, brand_year
+    resource, initial_followup, created_at: created_at_input,
+    lead_stage, lead_score, expected_revenue, next_action, interested_services, brand_year,
+    confirm_duplicate
   } = req.body;
 
   try {
+    // Who the new lead belongs to. Only an admin can create a lead for someone else: a coordinator
+    // assigns it from the lead after it has its research points, so the 5-point rule is not skipped.
+    const requestedOwner = A.toIntOrNull(assigned_to);
+    if (assigned_to !== undefined && assigned_to !== null && assigned_to !== '' && !requestedOwner) {
+      return res.status(400).json({ message: 'assigned_to must be a valid user' });
+    }
+    if (requestedOwner && requestedOwner !== req.user.id) {
+      if (!req.user.is_admin) {
+        return res.status(403).json({ message: 'You can only create leads for yourself. Assign the lead from its page once it has 5 research points.' });
+      }
+      const [owner] = await db.query('SELECT id FROM users WHERE id = ? AND deleted = 0 AND is_active = 1', [requestedOwner]);
+      if (!owner.length) return res.status(400).json({ message: 'The selected person was not found or is inactive' });
+    }
+
+    // Only admins can set the creation date (a back-dated lead would skip the research-points rule)
+    const created_at = req.user.is_admin ? created_at_input : undefined;
+
+    // Warn about an existing lead with the same phone number or business name
+    if (!confirm_duplicate) {
+      const duplicates = await A.findDuplicateLeads({ phone, business_name });
+      if (duplicates.length) {
+        return res.status(409).json({
+          code: 'DUPLICATE_LEAD',
+          message: 'A lead with the same phone number or business name already exists',
+          duplicates,
+        });
+      }
+    }
+
     // Generate lead_id (race-condition safe) — uses custom date if provided
     const lead_id = await generateLeadId(null, created_at || null);
 
@@ -285,7 +410,7 @@ exports.create = async (req, res) => {
         purpose_of_services || null, phone || null, email || null,
         address || null, country || null, state || null, city || null, zip_code || null,
         temperature || 'cold', source || null, resource || null, status || 'New',
-        current_marketing_status || null, assigned_to || null, req.user.id,
+        current_marketing_status || null, requestedOwner, req.user.id,
         created_at ? new Date(created_at) : new Date(),
         lead_stage || 'New', lead_score || 1, expected_revenue || null,
         next_action || null,
@@ -321,6 +446,15 @@ exports.create = async (req, res) => {
       'INSERT INTO lead_status_history (lead_id, old_status, new_status, changed_by) VALUES (?, ?, ?, ?)',
       [leadId, '', status || 'New', req.user.id]
     );
+
+    // Record the first owner
+    if (requestedOwner) {
+      try {
+        await A.logAssignments([{ lead_id: leadId, from: null, to: requestedOwner }], req.user.id, 'Lead created');
+      } catch (histErr) {
+        console.error('Lead assignment history (create) failed:', histErr.message);
+      }
+    }
 
     const [rows] = await db.query('SELECT * FROM leads WHERE id = ?', [leadId]);
     res.emitSocket('leads:created', rows[0]);
@@ -368,13 +502,37 @@ exports.update = async (req, res) => {
     // Fix 1 & 4: created_at and lead_id are read-only after creation — ignore any incoming value
     // (removing the old date-change / lead_id regeneration block that was causing the 500 crash)
 
+    // Who owns the lead is changed only by a coordinator / admin, and is recorded in the assignment history.
+    // An unchanged value (the edit form always sends it) is ignored.
+    let ownerChange;
+    if (updates.assigned_to !== undefined) {
+      const rawOwner = updates.assigned_to;
+      const newOwner = A.toIntOrNull(rawOwner);
+      if (rawOwner !== null && rawOwner !== '' && !newOwner) {
+        return res.status(400).json({ message: 'assigned_to must be a valid user' });
+      }
+      delete updates.assigned_to;
+      if (newOwner !== (lead.assigned_to ?? null)) {
+        if (!(await A.canAssignLeads(req.user))) {
+          return res.status(403).json({ message: 'Only a coordinator or admin can change who a lead is assigned to' });
+        }
+        ownerChange = { newOwner };
+      }
+    }
+    if (ownerChange) {
+      const out = await A.assignLeads({
+        leadIds: [lead.id], toUserId: ownerChange.newOwner, actor: req.user, reason: 'Changed from the lead edit form',
+      });
+      if (out.skipped.length) return res.status(400).json({ message: out.skipped[0].reason });
+    }
+
     // Fix 2: no_budget_idea must be strictly checked (string "0" is truthy in JS)
     if (updates.no_budget_idea == 1) {
       updates.budget_min = null;
       updates.budget_max = null;
     }
 
-    if (Object.keys(updates).length === 0 && !req.body.social_links) {
+    if (Object.keys(updates).length === 0 && !req.body.social_links && !ownerChange) {
       return res.status(400).json({ message: 'No valid fields to update' });
     }
 
@@ -822,48 +980,104 @@ exports.convert = async (req, res) => {
  */
 exports.bulkReassign = async (req, res) => {
   try {
-    if (!req.user.is_admin) {
-      return res.status(403).json({ message: 'Only admin can bulk reassign leads' });
+    if (!(await A.canAssignLeads(req.user))) {
+      return res.status(403).json({ message: 'Only a coordinator or admin can assign leads' });
     }
 
-    const { lead_ids, assigned_to } = req.body;
+    const { lead_ids, reason } = req.body;
+    const assignedTo = A.toIntOrNull(req.body.assigned_to);
 
-    if (!assigned_to) {
+    if (!assignedTo) {
       return res.status(400).json({ message: 'assigned_to (user ID) is required' });
     }
 
-    // Verify the target user exists
+    // Verify the target user exists and can take leads
     const [targetUser] = await db.query(
-      'SELECT id, first_name, last_name, emp_code FROM users WHERE id = ? AND deleted = 0',
-      [assigned_to]
+      'SELECT id, first_name, last_name, emp_code FROM users WHERE id = ? AND deleted = 0 AND is_active = 1',
+      [assignedTo]
     );
     if (targetUser.length === 0) {
-      return res.status(404).json({ message: 'Target user not found' });
+      return res.status(404).json({ message: 'Target user not found or inactive' });
     }
 
-    let result;
-    if (lead_ids && lead_ids.length > 0) {
-      // Reassign specific leads
-      const placeholders = lead_ids.map(() => '?').join(',');
-      [result] = await db.query(
-        `UPDATE leads SET assigned_to = ?, updated_at = NOW() WHERE id IN (${placeholders}) AND deleted = 0`,
-        [assigned_to, ...lead_ids]
-      );
-    } else {
-      // Reassign all unassigned leads
-      [result] = await db.query(
-        'UPDATE leads SET assigned_to = ?, updated_at = NOW() WHERE assigned_to IS NULL AND deleted = 0',
-        [assigned_to]
-      );
+    // Specific leads, or (admin only, as before) every lead nobody owns yet
+    let ids = Array.isArray(lead_ids) ? lead_ids.map(Number).filter(Boolean) : [];
+    if (ids.length === 0) {
+      if (!req.user.is_admin) return res.status(400).json({ message: 'Select the leads to assign' });
+      const [unassigned] = await db.query('SELECT id FROM leads WHERE assigned_to IS NULL AND deleted = 0');
+      ids = unassigned.map((r) => r.id);
     }
+
+    const out = await A.assignLeads({
+      leadIds: ids, toUserId: assignedTo, actor: req.user, reason: str(reason) || 'Reassigned',
+    });
+
+    const who = `${targetUser[0].first_name} ${targetUser[0].last_name}`;
+    let message = `${out.assigned.length} lead(s) assigned to ${who}`;
+    if (out.skipped.length) message += `, ${out.skipped.length} skipped`;
 
     return res.json({
-      message: `${result.affectedRows} lead(s) reassigned to ${targetUser[0].first_name} ${targetUser[0].last_name}`,
-      count: result.affectedRows,
+      message,
+      count: out.assigned.length,
+      assigned: out.assigned,
+      skipped: out.skipped,
       assigned_to: targetUser[0],
     });
   } catch (err) {
     console.error('Bulk reassign error:', err);
+    return res.status(500).json({ message: err.message || 'Server error' });
+  }
+};
+
+/**
+ * PATCH /api/leads/:id/assign
+ * Body: { assigned_to, reason? }   (assigned_to null/empty = unassign)
+ * Coordinator or admin only. Needs 5 research points first (admins can override).
+ */
+exports.assign = async (req, res) => {
+  try {
+    if (!(await A.canAssignLeads(req.user))) {
+      return res.status(403).json({ message: 'Only a coordinator or admin can assign leads' });
+    }
+
+    const assignedTo = A.toIntOrNull(req.body.assigned_to);
+    if (assignedTo) {
+      const [target] = await db.query('SELECT id FROM users WHERE id = ? AND deleted = 0 AND is_active = 1', [assignedTo]);
+      if (!target.length) return res.status(404).json({ message: 'Target user not found or inactive' });
+    }
+
+    const [exists] = await db.query('SELECT id FROM leads WHERE id = ? AND deleted = 0', [req.params.id]);
+    if (!exists.length) return res.status(404).json({ message: 'Lead not found' });
+
+    const out = await A.assignLeads({
+      leadIds: [Number(req.params.id)], toUserId: assignedTo, actor: req.user, reason: str(req.body.reason) || null,
+    });
+    if (!out.assigned.length) {
+      return res.status(400).json({ message: out.skipped[0]?.reason || 'Nothing to change' });
+    }
+
+    const [rows] = await db.query('SELECT * FROM leads WHERE id = ?', [req.params.id]);
+    return res.json(rows[0]);
+  } catch (err) {
+    console.error('Lead assign error:', err);
+    return res.status(500).json({ message: err.message || 'Server error' });
+  }
+};
+
+const str = (v) => (v === undefined || v === null ? '' : String(v).trim());
+
+/**
+ * GET /api/leads/assignable-users
+ * People a lead can be assigned to (active users), for the assign dialog.
+ */
+exports.assignableUsers = async (req, res) => {
+  try {
+    const [rows] = await db.query(
+      "SELECT id, CONCAT(first_name, ' ', last_name) AS name FROM users WHERE deleted = 0 AND is_active = 1 ORDER BY first_name, last_name"
+    );
+    return res.json({ users: rows, can_assign: await A.canAssignLeads(req.user) });
+  } catch (err) {
+    console.error('Assignable users error:', err);
     return res.status(500).json({ message: err.message || 'Server error' });
   }
 };

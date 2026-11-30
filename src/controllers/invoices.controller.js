@@ -1,6 +1,7 @@
 const db = require('../config/db');
 const { uploadToCloudinary } = require('../config/cloudinary');
 const { sendRawEmail } = require('../services/email.service');
+const { getUserModulePermission } = require('../middleware/auth');
 
 // ─── Helper: Generate invoice number ──────────────────────────────────────────
 // Format: INV-YYMM-CLIENTCODE-### (e.g. INV-2504-AFXCL001-001)
@@ -384,6 +385,77 @@ exports.recordPayment = async (req, res) => {
   } catch (err) {
     console.error('Record payment error:', err);
     return res.status(500).json({ message: 'Server error' });
+  }
+};
+
+// ─── DELETE /api/invoices/:id/payments/:paymentId — Delete a payment ──────────
+exports.deletePayment = async (req, res) => {
+  const conn = await db.getConnection();
+  try {
+    // Permission: admin or finance module delete permission
+    if (!req.user.is_admin) {
+      const perms = await getUserModulePermission(req.user.id, 'finance');
+      if (!perms.can_delete) {
+        return res.status(403).json({ message: 'You do not have permission to delete payments' });
+      }
+    }
+
+    await conn.beginTransaction();
+
+    const [invRows] = await conn.query(
+      'SELECT * FROM invoices WHERE id = ? AND deleted = 0 FOR UPDATE',
+      [req.params.id]
+    );
+    if (invRows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ message: 'Invoice not found' });
+    }
+    const invoice = invRows[0];
+
+    const [payRows] = await conn.query(
+      'SELECT id FROM invoice_payments WHERE id = ? AND invoice_id = ?',
+      [req.params.paymentId, req.params.id]
+    );
+    if (payRows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ message: 'Payment not found' });
+    }
+
+    await conn.query('DELETE FROM invoice_payments WHERE id = ?', [req.params.paymentId]);
+
+    // Recalculate totals from remaining payments
+    const [[sum]] = await conn.query(
+      'SELECT COALESCE(SUM(amount), 0) AS paid FROM invoice_payments WHERE invoice_id = ?',
+      [req.params.id]
+    );
+    const newPaid = parseFloat(sum.paid);
+    const newBalance = parseFloat(invoice.total_amount) - newPaid;
+
+    let newStatus;
+    if (newBalance <= 0) {
+      newStatus = 'Paid';
+    } else if (newPaid > 0) {
+      newStatus = 'Partial';
+    } else {
+      newStatus = 'New';
+    }
+    if (newStatus !== 'Paid' && invoice.due_date && new Date(invoice.due_date) < new Date(new Date().toDateString())) {
+      newStatus = 'Overdue';
+    }
+
+    await conn.query(
+      'UPDATE invoices SET paid_amount = ?, balance_amount = ?, status = ? WHERE id = ?',
+      [newPaid, Math.max(0, newBalance), newStatus, req.params.id]
+    );
+
+    await conn.commit();
+    return res.json({ message: 'Payment deleted', paid_amount: newPaid, balance_amount: Math.max(0, newBalance), status: newStatus });
+  } catch (err) {
+    try { await conn.rollback(); } catch (_) { /* ignore */ }
+    console.error('Delete payment error:', err);
+    return res.status(500).json({ message: 'Server error' });
+  } finally {
+    conn.release();
   }
 };
 

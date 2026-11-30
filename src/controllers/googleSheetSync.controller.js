@@ -334,6 +334,16 @@ exports.syncFromGoogleSheet = async (req, res) => {
           [insertId, '', lead.status || 'New', req.user.id]
         );
 
+        // Record the first owner (the person who ran the sync)
+        try {
+          await db.query(
+            'INSERT INTO lead_assignment_history (lead_id, from_user_id, to_user_id, changed_by, reason) VALUES (?, NULL, ?, ?, ?)',
+            [insertId, syncUserId, req.user.id, 'Imported from Google Sheet']
+          );
+        } catch (histErr) {
+          console.error('Sheet sync - assignment history failed:', histErr.message);
+        }
+
         added++;
         addedLeads.push({
           row: rowNum,

@@ -28,7 +28,7 @@ async function ensureSalesMeetingsTable() {
         post_confirmed        TINYINT(1) DEFAULT 0,
         post_confirmed_at     DATETIME DEFAULT NULL,
         post_confirmed_note   TEXT DEFAULT NULL,
-        outcome               ENUM('pending','attended','no_show','rescheduled','converted','follow_up') DEFAULT 'pending',
+        outcome               ENUM('pending','attended','no_show','rescheduled','converted','follow_up','cancelled') DEFAULT 'pending',
         followup_meeting_id   INT UNSIGNED DEFAULT NULL,
         linked_follow_up_id   INT UNSIGNED DEFAULT NULL,
         deleted               TINYINT(1) DEFAULT 0,
@@ -66,6 +66,23 @@ async function ensureSalesMeetingsTable() {
       // Optional exact time + length (the slot stays the required booking unit)
       'start_time TIME DEFAULT NULL',
       'duration_minutes SMALLINT UNSIGNED DEFAULT NULL',
+      // ── Closer lifecycle (Sales Calendar) ──
+      // attendee_id is the Closer. Existing meetings default to 'accepted' so nothing is escalated retroactively.
+      "accept_status ENUM('pending','accepted','rejected') NOT NULL DEFAULT 'accepted'",
+      'assigned_at DATETIME DEFAULT NULL',
+      'accepted_at DATETIME DEFAULT NULL',
+      'reject_reason VARCHAR(500) DEFAULT NULL',
+      'prep_completed_at DATETIME DEFAULT NULL',
+      'arrived_at DATETIME DEFAULT NULL',
+      'started_at DATETIME DEFAULT NULL',
+      'completed_at DATETIME DEFAULT NULL',
+      'report_submitted_at DATETIME DEFAULT NULL',
+      "commercial_outcome ENUM('yes','no','potential') DEFAULT NULL",
+      'cancelled_at DATETIME DEFAULT NULL',
+      'cancel_reason VARCHAR(500) DEFAULT NULL',
+      'post_message TEXT DEFAULT NULL',
+      'post_message_channel VARCHAR(30) DEFAULT NULL',
+      'post_message_sent_at DATETIME DEFAULT NULL',
     ];
     for (const col of columns) {
       try {
@@ -75,8 +92,43 @@ async function ensureSalesMeetingsTable() {
       }
     }
 
+    // Add the 'cancelled' outcome (idempotent: re-applying the same ENUM is a no-op)
+    try {
+      await db.query(
+        `ALTER TABLE sales_meetings MODIFY COLUMN outcome
+         ENUM('pending','attended','no_show','rescheduled','converted','follow_up','cancelled') DEFAULT 'pending'`
+      );
+    } catch (e) {
+      console.error('[sales-meetings] outcome enum update failed:', e.message);
+    }
+
     // Existing rows: the person who booked the meeting also attends it.
     await db.query('UPDATE sales_meetings SET attendee_id = created_by WHERE attendee_id IS NULL');
+
+    // Existing recorded outcomes map onto the new lifecycle fields:
+    //   converted -> commercial outcome "yes", follow_up -> "potential";
+    //   attended-type outcomes count as completed with the report done.
+    await db.query(
+      `UPDATE sales_meetings SET commercial_outcome = 'yes'
+        WHERE outcome = 'converted' AND commercial_outcome IS NULL`
+    );
+    await db.query(
+      `UPDATE sales_meetings SET commercial_outcome = 'potential'
+        WHERE outcome = 'follow_up' AND commercial_outcome IS NULL`
+    );
+    await db.query(
+      `UPDATE sales_meetings
+          SET completed_at = COALESCE(completed_at, post_confirmed_at),
+              report_submitted_at = COALESCE(report_submitted_at, post_confirmed_at)
+        WHERE post_confirmed = 1 AND outcome IN ('attended','converted','follow_up')
+          AND report_submitted_at IS NULL`
+    );
+    await db.query(
+      `UPDATE sales_meetings SET cancelled_at = COALESCE(cancelled_at, post_confirmed_at)
+        WHERE outcome = 'cancelled' AND cancelled_at IS NULL`
+    );
+
+    await ensureLifecycleTables();
 
     try {
       await db.query('ALTER TABLE sales_meetings ADD INDEX idx_attendee_id (attendee_id)');
@@ -90,6 +142,82 @@ async function ensureSalesMeetingsTable() {
   } catch (err) {
     console.error('[sales-meetings] ensureSalesMeetingsTable failed:', err.code, err.errno, err.message);
   }
+}
+
+/**
+ * Child tables for the Closer lifecycle. No foreign keys, like the rest of this module.
+ *  - sales_meeting_prep:    pre-meeting analysis written by the Closer
+ *  - sales_meeting_reports: structured post-meeting completion report
+ *  - sales_meeting_events:  timeline of everything that happened to a meeting
+ *  - sales_meeting_alerts:  one row per reminder/escalation already sent (dedupe)
+ */
+async function ensureLifecycleTables() {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS sales_meeting_prep (
+      id                INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      meeting_id        INT UNSIGNED NOT NULL,
+      objective         TEXT DEFAULT NULL,
+      research_summary  TEXT DEFAULT NULL,
+      opportunity_notes TEXT DEFAULT NULL,
+      decision_maker    VARCHAR(255) DEFAULT NULL,
+      talking_points    TEXT DEFAULT NULL,
+      discovery_questions TEXT DEFAULT NULL,
+      value_pitch       TEXT DEFAULT NULL,
+      objections        TEXT DEFAULT NULL,
+      assets_required   TEXT DEFAULT NULL,
+      desired_next_step TEXT DEFAULT NULL,
+      updated_by        INT UNSIGNED DEFAULT NULL,
+      updated_at        DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_prep_meeting (meeting_id)
+    ) ENGINE=InnoDB
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS sales_meeting_reports (
+      id                INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      meeting_id        INT UNSIGNED NOT NULL,
+      attendees         TEXT DEFAULT NULL,
+      needs             TEXT DEFAULT NULL,
+      pain_points       TEXT DEFAULT NULL,
+      service_interest  VARCHAR(255) DEFAULT NULL,
+      budget_range      VARCHAR(100) DEFAULT NULL,
+      objections        TEXT DEFAULT NULL,
+      competitor_context TEXT DEFAULT NULL,
+      client_response   TEXT DEFAULT NULL,
+      proposal_required TINYINT(1) DEFAULT 0,
+      decision_timeline VARCHAR(255) DEFAULT NULL,
+      commercial_outcome ENUM('yes','no','potential') NOT NULL,
+      next_action       VARCHAR(500) DEFAULT NULL,
+      next_action_at    DATETIME DEFAULT NULL,
+      no_reason         VARCHAR(60) DEFAULT NULL,
+      no_reason_note    TEXT DEFAULT NULL,
+      keep_nurture      TINYINT(1) DEFAULT 0,
+      submitted_by      INT UNSIGNED DEFAULT NULL,
+      submitted_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_report_meeting (meeting_id)
+    ) ENGINE=InnoDB
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS sales_meeting_events (
+      id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      meeting_id  INT UNSIGNED NOT NULL,
+      event_type  VARCHAR(40) NOT NULL,
+      actor_id    INT UNSIGNED DEFAULT NULL,
+      note        TEXT DEFAULT NULL,
+      event_at    DATETIME DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_event_meeting (meeting_id)
+    ) ENGINE=InnoDB
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS sales_meeting_alerts (
+      meeting_id  INT UNSIGNED NOT NULL,
+      alert_type  VARCHAR(40) NOT NULL,
+      sent_at     DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (meeting_id, alert_type)
+    ) ENGINE=InnoDB
+  `);
 }
 
 /**

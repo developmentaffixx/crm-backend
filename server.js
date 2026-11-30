@@ -241,6 +241,7 @@ server.listen(PORT, () => {
 
   // ── Ensure Sales Meetings table exists (Revenue → Meetings) ────────────────
   require('./src/config/ensureSalesMeetingsTable')();
+  require('./src/config/ensureLeadTables')();
   require('./src/config/ensureMeetingMomTables')();
   require('./src/config/ensureMeetingRequestsTable')();
   require('./src/config/ensureExtensionColumns')();
@@ -302,6 +303,10 @@ server.listen(PORT, () => {
   // ── Start CEO Reminders Cron (every 5 min: due-soon + overdue alerts) ──────
   const { startCeoRemindersCron } = require('./src/jobs/ceoRemindersCron');
   startCeoRemindersCron();
+
+  // ── Start Sales Meetings Cron (every 5 min: reminders, acceptance escalation, missing prep/report) ──
+  const { startSalesMeetingsCron } = require('./src/jobs/salesMeetingsCron');
+  startSalesMeetingsCron();
 
   // ── Ads two-stage approval: schema + approved → active on start date ───────
   require('./src/helpers/adsWorkflow').ensureAdsWorkflowSchema()

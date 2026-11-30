@@ -44,6 +44,9 @@ router.post('/:id/payments', param('id').isInt(), invoicesController.recordPayme
 // GET  /api/invoices/:id/payments — get payment history
 router.get('/:id/payments', param('id').isInt(), invoicesController.getPayments);
 
+// DELETE /api/invoices/:id/payments/:paymentId — delete a payment (admin / finance delete permission)
+router.delete('/:id/payments/:paymentId', param('id').isInt(), param('paymentId').isInt(), invoicesController.deletePayment);
+
 // ── QR Upload ─────────────────────────────────────────────────────────────────
 
 // POST /api/invoices/:id/upload-qr — upload QR code image

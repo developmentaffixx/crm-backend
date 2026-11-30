@@ -16,13 +16,25 @@ router.use(authenticate);
 // GET  /api/leads/reminders/upcoming — follow-up reminders (must be before /:id)
 router.get('/reminders/upcoming', leadsController.getFollowUpReminders);
 
+// GET  /api/leads/queues — counts for the Setter work queues (must be before /:id)
+router.get('/queues', leadsController.queues);
+
+// GET  /api/leads/hourly — leads created per hour, per person (coordinator / admin; must be before /:id)
+router.get('/hourly', leadsController.hourly);
+
+// GET  /api/leads/assignable-users — people a lead can be assigned to (must be before /:id)
+router.get('/assignable-users', leadsController.assignableUsers);
+
 // GET  /api/leads/dropdown — lightweight list for dropdowns (id, name, business_name)
 router.get('/dropdown', leadsController.dropdown);
 
 // GET  /api/leads/filter-options — distinct values for filter dropdowns
 router.get('/filter-options', leadsController.getFilterOptions);
 
-// PATCH /api/leads/bulk-reassign — bulk reassign leads to a user (admin only)
+// PATCH /api/leads/:id/assign — assign / unassign one lead (coordinator or admin)
+router.patch('/:id/assign', param('id').isInt(), leadsController.assign);
+
+// PATCH /api/leads/bulk-reassign — bulk reassign leads to a user (coordinator or admin)
 router.patch('/bulk-reassign', leadsController.bulkReassign);
 
 // GET  /api/leads          — list leads (filtered by role, paginated, sortable)

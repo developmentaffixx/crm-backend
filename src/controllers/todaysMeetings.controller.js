@@ -46,7 +46,8 @@ exports.getTodaysMeetings = async (req, res) => {
           WHERE sm.deleted = 0
             AND sm.meeting_date = CURDATE()
             AND sm.attendee_id = ?
-            AND sm.outcome <> 'rescheduled'`,
+            AND sm.outcome NOT IN ('rescheduled', 'cancelled')
+            AND sm.accept_status <> 'rejected'`,
         [userId]
       ),
       // Client + Team meetings: the Founder created it or is a member
