@@ -147,7 +147,7 @@ async function requiredServices(userIds = null) {
        JOIN projects p         ON p.id = ps.project_id
        LEFT JOIN services s    ON s.id = ps.service_id
        LEFT JOIN leads l       ON l.id = p.client_id
-       WHERE u.is_active = 1 AND u.deleted = 0 AND u.is_admin = 0
+       WHERE u.is_active = 1 AND u.deleted = 0 AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))
          AND p.deleted = 0 AND p.status = 'active'
          AND ${LIVE_SERVICE_SQL}
          ${userFilter}

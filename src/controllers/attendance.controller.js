@@ -1477,7 +1477,7 @@ exports.adminGetToday = async (req, res) => {
        LEFT JOIN task_active_timers tat ON tat.user_id = u.id
        LEFT JOIN tasks t ON t.id = tat.task_id AND t.deleted = 0
        LEFT JOIN afs_logs afs ON afs.user_id = u.id AND afs.end_time IS NULL
-       WHERE u.is_active = 1 AND u.deleted = 0 AND u.is_admin = 0
+       WHERE u.is_active = 1 AND u.deleted = 0 AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))
        GROUP BY u.id, u.first_name, u.last_name, u.department, u.designation,
                 a.id, a.clock_in, a.clock_out, a.clock_in_status, a.total_served_seconds, a.total_afs_seconds
        ORDER BY u.first_name`
@@ -1588,7 +1588,7 @@ exports.adminWeekReport = async (req, res) => {
     const { week_start, week_end } = weekRange[0];
 
     const [users] = await db.query(
-      'SELECT id, first_name, last_name, department FROM users WHERE is_active = 1 AND deleted = 0 AND is_admin = 0'
+      'SELECT id, first_name, last_name, department FROM users WHERE is_active = 1 AND deleted = 0 AND is_admin = 0 AND (role_id IS NULL OR role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))'
     );
 
     // Only calculate up to today
@@ -2659,7 +2659,7 @@ exports.adminTimesheetTeam = async (req, res) => {
 
     // Get all active non-admin users
     const [users] = await db.query(
-      'SELECT id, first_name, last_name, department, designation FROM users WHERE is_active = 1 AND deleted = 0 AND is_admin = 0'
+      'SELECT id, first_name, last_name, department, designation FROM users WHERE is_active = 1 AND deleted = 0 AND is_admin = 0 AND (role_id IS NULL OR role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))'
     );
 
     const results = [];

@@ -446,7 +446,7 @@ exports.productivityReport = async (req, res) => {
          FROM users u
          JOIN role_submenu_permissions rsp
            ON rsp.role_id = u.role_id AND rsp.module = 'creative_hub' AND rsp.can_access >= 1
-         WHERE u.is_active = 1 AND u.deleted = 0 AND u.is_admin = 0`
+         WHERE u.is_active = 1 AND u.deleted = 0 AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))`
       );
       rows.forEach(r => memberSet.add(Number(r.id)));
     } catch (e) { /* table may not exist */ }
@@ -457,7 +457,7 @@ exports.productivityReport = async (req, res) => {
           `SELECT DISTINCT u.id
            FROM users u
            JOIN role_social_permissions rsp ON rsp.role_id = u.role_id
-           WHERE u.is_active = 1 AND u.deleted = 0 AND u.is_admin = 0
+           WHERE u.is_active = 1 AND u.deleted = 0 AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))
              AND (rsp.social_overview >= 1 OR rsp.content_calendar >= 1 OR rsp.content_writing >= 1
                   OR rsp.shoot_planning >= 1 OR rsp.ads_planning >= 1 OR rsp.daily_journal >= 1 OR rsp.report_centre >= 1)`
         );

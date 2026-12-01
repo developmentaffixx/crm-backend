@@ -101,7 +101,7 @@ exports.updateRole = async (req, res) => {
   if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
 
   const roleId = parseInt(req.params.id, 10);
-  const { name, description, responsibilities } = req.body;
+  const { name, description, responsibilities, is_executive } = req.body;
 
   try {
     const [rows] = await db.query('SELECT * FROM roles WHERE id = ?', [roleId]);
@@ -122,7 +122,9 @@ exports.updateRole = async (req, res) => {
     const newDescription      = description      !== undefined ? description      : role.description;
     const newResponsibilities = responsibilities !== undefined ? responsibilities : (role.responsibilities || null);
 
-    await db.query('UPDATE roles SET name = ?, description = ?, responsibilities = ? WHERE id = ?', [newName, newDescription, newResponsibilities, roleId]);
+    const newIsExecutive = is_executive !== undefined ? (is_executive ? 1 : 0) : (role.is_executive ? 1 : 0);
+
+    await db.query('UPDATE roles SET name = ?, description = ?, responsibilities = ?, is_executive = ? WHERE id = ?', [newName, newDescription, newResponsibilities, newIsExecutive, roleId]);
     await logAudit(db, req.user.id, 'role_updated', 'role', roleId, { name: newName }, req.ip);
 
     return res.json({ message: 'Role updated' });
@@ -674,6 +676,7 @@ exports.getUsers = async (req, res) => {
               u.is_admin, u.is_active, u.role_id, u.created_at, u.last_login_at,
               u.invite_token, u.invite_sent_at,
               r.name AS role_name,
+              COALESCE(r.is_executive, 0) AS is_executive,
               CONCAT(mgr.first_name, ' ', mgr.last_name) AS reporting_to_name
        FROM users u
        LEFT JOIN roles r ON r.id = u.role_id

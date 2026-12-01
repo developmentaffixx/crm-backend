@@ -9,10 +9,12 @@ const { loadAdsPerms, mergeAdsPerms, APPROVAL_PERM_COLS } = require('../helpers/
 exports.list = async (req, res) => {
   try {
     const [rows] = await db.query(
-      `SELECT id, first_name, last_name, email, is_admin, avatar_url
-       FROM users
-       WHERE deleted = 0 AND is_active = 1
-       ORDER BY first_name, last_name`
+      `SELECT u.id, u.first_name, u.last_name, u.email, u.is_admin, u.avatar_url,
+              COALESCE(r.is_executive, 0) AS is_executive
+       FROM users u
+       LEFT JOIN roles r ON r.id = u.role_id
+       WHERE u.deleted = 0 AND u.is_active = 1
+       ORDER BY u.first_name, u.last_name`
     );
     return res.json(rows);
   } catch (err) {

@@ -157,7 +157,7 @@ exports.listSalaries = async (req, res) => {
          WHERE employee_id = u.id
          ORDER BY effective_from DESC LIMIT 1
        )
-       WHERE ${where} AND u.is_admin = 0
+       WHERE ${where} AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))
        ORDER BY u.first_name ASC`,
       params
     );
@@ -261,7 +261,7 @@ exports.generate = async (req, res) => {
          WHERE employee_id = u.id AND effective_from <= ?
          ORDER BY effective_from DESC LIMIT 1
        )
-       WHERE u.deleted = 0 AND u.is_active = 1 AND u.is_admin = 0`,
+       WHERE u.deleted = 0 AND u.is_active = 1 AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))`,
       [targetDate]
     );
 

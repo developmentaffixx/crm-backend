@@ -94,7 +94,7 @@ exports.list = async (req, res) => {
               l.business_name AS client_name,
               s.name AS service_name,
               CONCAT(uc.first_name, ' ', uc.last_name) AS created_by_name,
-              (SELECT COUNT(*) FROM project_members pm2 JOIN users u2 ON u2.id = pm2.user_id WHERE pm2.project_id = p.id AND u2.is_admin = 0) AS member_count,
+              (SELECT COUNT(*) FROM project_members pm2 JOIN users u2 ON u2.id = pm2.user_id WHERE pm2.project_id = p.id AND u2.is_admin = 0 AND (u2.role_id IS NULL OR u2.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))) AS member_count,
               (SELECT COUNT(*) FROM project_services ps2 WHERE ps2.project_id = p.id AND ps2.status = 'active') AS service_count
        FROM projects p
        LEFT JOIN leads l ON l.id = p.client_id
@@ -163,7 +163,7 @@ exports.getOne = async (req, res) => {
       `SELECT pm.id AS membership_id, u.id, u.first_name, u.last_name, u.email, u.is_admin, u.is_active, u.avatar_url
        FROM project_members pm
        JOIN users u ON u.id = pm.user_id
-       WHERE pm.project_id = ? AND u.is_admin = 0 AND u.is_active = 1 AND u.deleted = 0
+       WHERE pm.project_id = ? AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1)) AND u.is_active = 1 AND u.deleted = 0
        ORDER BY u.first_name, u.last_name`,
       [project.id]
     );
@@ -298,7 +298,7 @@ exports.create = async (req, res) => {
     // Insert team members (excluding admins)
     if (members && members.length > 0) {
       const [nonAdminUsers] = await db.query(
-        `SELECT id FROM users WHERE id IN (?) AND is_admin = 0`,
+        `SELECT id FROM users WHERE id IN (?) AND is_admin = 0 AND (role_id IS NULL OR role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))`,
         [members]
       );
       const validMemberIds = nonAdminUsers.map(u => u.id);
@@ -372,7 +372,7 @@ exports.update = async (req, res) => {
       await db.query('DELETE FROM project_members WHERE project_id = ?', [req.params.id]);
       if (req.body.members.length > 0) {
         const [nonAdminUsers] = await db.query(
-          `SELECT id FROM users WHERE id IN (?) AND is_admin = 0`,
+          `SELECT id FROM users WHERE id IN (?) AND is_admin = 0 AND (role_id IS NULL OR role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))`,
           [req.body.members]
         );
         const validMemberIds = nonAdminUsers.map(u => u.id);

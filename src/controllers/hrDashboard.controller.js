@@ -20,7 +20,7 @@ exports.getOverview = async (req, res) => {
     let headcountByDept = [];
     try {
       const [[totalRow]] = await db.query(
-        `SELECT COUNT(*) AS total FROM users WHERE deleted = 0 AND is_active = 1 AND is_admin = 0`
+        `SELECT COUNT(*) AS total FROM users WHERE deleted = 0 AND is_active = 1 AND is_admin = 0 AND (role_id IS NULL OR role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))`
       );
       totalEmployees = totalRow?.total || 0;
 
@@ -28,7 +28,7 @@ exports.getOverview = async (req, res) => {
         SELECT COALESCE(NULLIF(u.department, ''), 'Unassigned') AS department,
                COUNT(*) AS count
         FROM users u
-        WHERE u.deleted = 0 AND u.is_active = 1 AND u.is_admin = 0
+        WHERE u.deleted = 0 AND u.is_active = 1 AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))
         GROUP BY COALESCE(NULLIF(u.department, ''), 'Unassigned')
         ORDER BY count DESC
       `);

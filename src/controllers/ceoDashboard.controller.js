@@ -181,7 +181,7 @@ exports.getOverview = async (req, res) => {
     // 5. PEOPLE — headcount and today's attendance (non-admin active users)
     // ═════════════════════════════════════════════════════════════════════════
     const headRows = await safeQuery(
-      `SELECT COUNT(*) AS total FROM users WHERE is_active = 1 AND deleted = 0 AND is_admin = 0`
+      `SELECT COUNT(*) AS total FROM users WHERE is_active = 1 AND deleted = 0 AND is_admin = 0 AND (role_id IS NULL OR role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))`
     );
     const attRows = await safeQuery(
       `SELECT
@@ -189,7 +189,7 @@ exports.getOverview = async (req, res) => {
          SUM(CASE WHEN a.clock_in_status = 'late' THEN 1 ELSE 0 END) AS late
        FROM attendance a
        JOIN users u ON u.id = a.user_id
-       WHERE a.date = CURDATE() AND u.is_admin = 0 AND u.is_active = 1 AND u.deleted = 0`
+       WHERE a.date = CURDATE() AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1)) AND u.is_active = 1 AND u.deleted = 0`
     );
     const leaveRows = await safeQuery(
       `SELECT COUNT(DISTINCT l.user_id) AS on_leave
@@ -197,7 +197,7 @@ exports.getOverview = async (req, res) => {
        JOIN users u ON u.id = l.user_id
        WHERE l.status = 'approved' AND l.deleted = 0
          AND CURDATE() BETWEEN l.from_date AND l.to_date
-         AND u.is_admin = 0 AND u.is_active = 1 AND u.deleted = 0`
+         AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1)) AND u.is_active = 1 AND u.deleted = 0`
     );
     const headcount = int(headRows?.[0]?.total);
     const present   = int(attRows?.[0]?.present);

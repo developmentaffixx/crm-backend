@@ -102,22 +102,22 @@ exports.adminStats = async (req, res) => {
     const [presentResult] = await db.query(
       `SELECT COUNT(*) AS count FROM attendance a
        JOIN users u ON u.id = a.user_id
-       WHERE a.date = CURDATE() AND u.is_admin = 0 AND u.is_active = 1 AND u.deleted = 0`
+       WHERE a.date = CURDATE() AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1)) AND u.is_active = 1 AND u.deleted = 0`
     );
     const [lateResult] = await db.query(
       `SELECT COUNT(*) AS count FROM attendance a
        JOIN users u ON u.id = a.user_id
-       WHERE a.date = CURDATE() AND a.clock_in_status = 'late' AND u.is_admin = 0 AND u.is_active = 1 AND u.deleted = 0`
+       WHERE a.date = CURDATE() AND a.clock_in_status = 'late' AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1)) AND u.is_active = 1 AND u.deleted = 0`
     );
     const [onLeaveResult] = await db.query(
       `SELECT COUNT(DISTINCT l.user_id) AS count FROM leaves l
        JOIN users u ON u.id = l.user_id
        WHERE l.status = 'approved' AND l.deleted = 0
        AND CURDATE() BETWEEN l.from_date AND l.to_date
-       AND u.is_admin = 0 AND u.is_active = 1 AND u.deleted = 0`
+       AND u.is_admin = 0 AND (u.role_id IS NULL OR u.role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1)) AND u.is_active = 1 AND u.deleted = 0`
     );
     const [totalUsersResult] = await db.query(
-      `SELECT COUNT(*) AS count FROM users WHERE is_active = 1 AND deleted = 0 AND is_admin = 0`
+      `SELECT COUNT(*) AS count FROM users WHERE is_active = 1 AND deleted = 0 AND is_admin = 0 AND (role_id IS NULL OR role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))`
     );
     const present = presentResult[0].count;
     const on_leave = onLeaveResult[0].count;
@@ -444,7 +444,7 @@ exports.chartsTeamAttendance = async (req, res) => {
 
     // Total active users (excluding admins)
     const [totalUsersResult] = await db.query(
-      `SELECT COUNT(*) AS count FROM users WHERE is_active = 1 AND deleted = 0 AND is_admin = 0`
+      `SELECT COUNT(*) AS count FROM users WHERE is_active = 1 AND deleted = 0 AND is_admin = 0 AND (role_id IS NULL OR role_id NOT IN (SELECT id FROM roles WHERE is_executive = 1))`
     );
     const totalUsers = totalUsersResult[0].count;
 
