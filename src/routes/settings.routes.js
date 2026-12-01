@@ -2,7 +2,7 @@ const express = require('express');
 const router  = express.Router();
 const multer  = require('multer');
 const { body, param } = require('express-validator');
-const { authenticate, requireAdmin, requireAdminOrSubmenu } = require('../middleware/auth');
+const { authenticate, requireAdmin, requireAdminOrSubmenu, requireAdminOrSettingsAccess } = require('../middleware/auth');
 const ctrl = require('../controllers/settings.controller');
 const docCtrl = require('../controllers/documentTemplates.controller');
 const docGenCtrl = require('../controllers/documentGenerate.controller');
@@ -28,8 +28,8 @@ router.get('/document-templates',           requireAdminOrOnboarding, docCtrl.li
 router.get('/document-templates/:key',      requireAdminOrOnboarding, docCtrl.getByKey);
 router.post('/document-templates/generate', requireAdminOrOnboarding, docGenCtrl.generate);
 
-// All remaining settings routes require admin
-router.use(requireAdmin);
+// All remaining settings routes require admin or Settings module permission
+router.use(requireAdminOrSettingsAccess);
 
 // ─── Roles ────────────────────────────────────────────────────────────────────
 router.get('/roles',     ctrl.getRoles);

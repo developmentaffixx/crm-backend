@@ -208,6 +208,25 @@ async function requireAdminOrTicketApprove(req, res, next) {
 }
 
 /**
+ * Allows admins, or users whose role/user permissions on the 'settings' module
+ * allow the request: GET -> can_view, POST -> can_create, PUT/PATCH -> can_edit,
+ * DELETE -> can_delete.
+ */
+async function requireAdminOrSettingsAccess(req, res, next) {
+  if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
+  if (req.user.is_admin) return next();
+  try {
+    const perm = await getUserModulePermission(req.user.id, 'settings');
+    const keyByMethod = { GET: 'can_view', HEAD: 'can_view', POST: 'can_create', PUT: 'can_edit', PATCH: 'can_edit', DELETE: 'can_delete' };
+    const key = keyByMethod[req.method] || 'can_edit';
+    if (perm && Number(perm[key]) >= 1 && Number(perm.can_view) >= 1) return next();
+  } catch (err) {
+    console.error('requireAdminOrSettingsAccess error:', err.message);
+  }
+  return res.status(403).json({ message: 'Settings access required' });
+}
+
+/**
  * Fetch effective permissions for a user on a given module,
  * taking user-level overrides into account with fallback to role permissions.
  */
@@ -572,6 +591,7 @@ module.exports = {
   requireAdmin,
   getSubmenuAccess,
   requireAdminOrSubmenu,
+  requireAdminOrSettingsAccess,
   canApproveTasks,
   requireAdminOrTaskApprove,
   canApproveTickets,
