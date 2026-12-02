@@ -577,6 +577,7 @@ exports.update = async (req, res) => {
 exports.updateStatus = async (req, res) => {
   try {
     const { status } = req.body; // 'status' param name kept for API backward compat
+    const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
     if (!status) return res.status(400).json({ message: 'Stage is required' });
 
     const validStages = ['New', 'Contacted', 'Replied', 'Interested', 'Qualified', 'Meeting', 'Proposal', 'Negotiation', 'Won', 'Lost'];
@@ -614,6 +615,21 @@ exports.updateStatus = async (req, res) => {
       await db.query('UPDATE leads SET lead_stage = ?, status = ?, temperature = ?, lead_score = ?, client_code = ?, converted_at = NOW() WHERE id = ?', [status, status, temperature, lead_score, client_code, req.params.id]);
     } else {
       await db.query('UPDATE leads SET lead_stage = ?, status = ?, temperature = ?, lead_score = ? WHERE id = ?', [status, status, temperature, lead_score, req.params.id]);
+    }
+
+    // A reason (sent when a card is dragged on the Kanban board) goes into the follow-up timeline.
+    // The new entry becomes the lead's latest follow-up, so carry over the pending next follow-up
+    // date, otherwise the lead would drop out of the Due today / Overdue queues.
+    if (reason) {
+      const [prev] = await db.query(
+        'SELECT follow_up_date FROM lead_follow_ups WHERE lead_id = ? ORDER BY created_at DESC, id DESC LIMIT 1',
+        [req.params.id]
+      );
+      const from = lead.lead_stage || lead.status || 'New';
+      await db.query(
+        'INSERT INTO lead_follow_ups (lead_id, type, outcome, note, follow_up_date, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [req.params.id, 'Stage Change', null, `Stage changed from ${from} to ${status}. Reason: ${reason}`, prev[0]?.follow_up_date || null, req.user.id, new Date()]
+      );
     }
 
     const [updated] = await db.query('SELECT * FROM leads WHERE id = ?', [req.params.id]);
