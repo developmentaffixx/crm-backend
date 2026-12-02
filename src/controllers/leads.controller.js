@@ -145,6 +145,7 @@ exports.list = async (req, res) => {
       `SELECT l.*,
               CONCAT(u_assigned.first_name, ' ', u_assigned.last_name) AS assigned_to_name,
               CONCAT(u_created.first_name,  ' ', u_created.last_name)  AS created_by_name,
+              lf.follow_up_date AS next_follow_up_date,
               (SELECT COUNT(*) FROM lead_swot s WHERE s.lead_id = l.id) AS research_points
        FROM ${fromSql}
        LEFT JOIN users u_assigned ON u_assigned.id = l.assigned_to
