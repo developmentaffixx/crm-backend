@@ -522,6 +522,22 @@ async function isTopApprover(user) {
   return isCeoUser(user);
 }
 
+/**
+ * Treats a CEO-role user as Admin for the current request. Mount it right
+ * after `authenticate` on the Dashboard, Tasks, Tickets and Approvals routers
+ * only, so the CEO gets Admin-level access there and nowhere else.
+ */
+async function ceoActsAsAdmin(req, res, next) {
+  try {
+    if (req.user && !req.user.is_admin && (await isCeoUser(req.user))) {
+      req.user = { ...req.user, is_admin: true, acting_as_ceo: true };
+    }
+  } catch (err) {
+    console.error('ceoActsAsAdmin error:', err);
+  }
+  next();
+}
+
 /** Set of user ids that head at least one (non-deleted) team. */
 async function getHeadUserIds() {
   try {
@@ -602,6 +618,7 @@ module.exports = {
   isTaskInHeadScope,
   approveOrTeamHeadGuard,
   isCeoUser,
+  ceoActsAsAdmin,
   isTopApprover,
   getHeadUserIds,
   headNeedsTopApproval,

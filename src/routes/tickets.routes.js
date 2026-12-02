@@ -4,7 +4,7 @@ const { body, param } = require('express-validator');
 const multer  = require('multer');
 const path    = require('path');
 const {
-  authenticate, requireAdmin, requireAdminOrTicketApprove,
+  authenticate, ceoActsAsAdmin, requireAdmin, requireAdminOrTicketApprove,
   canApproveTickets, approveOrTeamHeadGuard, isCeoUser, getHeadUserIds,
 } = require('../middleware/auth');
 const db = require('../config/db');
@@ -81,7 +81,7 @@ function handleUpload(req, res, next) {
 }
 
 // All ticket routes require authentication
-router.use(authenticate);
+router.use(authenticate, ceoActsAsAdmin); // CEO gets Admin-level access on this module
 
 // GET  /api/tickets/stats   — dashboard stats
 router.get('/stats', ticketsController.stats);

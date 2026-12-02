@@ -2,14 +2,14 @@ const express = require('express');
 const router  = express.Router();
 const { body, param } = require('express-validator');
 const {
-  authenticate, requireAdmin, requireAdminOrTaskApprove,
+  authenticate, ceoActsAsAdmin, requireAdmin, requireAdminOrTaskApprove,
   canApproveTasks, approveOrTeamHeadGuard, getHeadUserIds,
 } = require('../middleware/auth');
 const db = require('../config/db');
 const tasksController = require('../controllers/tasks.controller');
 
 // All task routes require authentication
-router.use(authenticate);
+router.use(authenticate, ceoActsAsAdmin); // CEO gets Admin-level access on this module
 
 // Owner resolver for a task: assignee + creator. A team head of either may
 // approve/reject the task.
@@ -119,7 +119,7 @@ router.post('/:id/reopen', param('id').isInt(), requireAdminOrTaskApprove, tasks
 router.get('/:id/activity', param('id').isInt(), tasksController.getActivity);
 
 // DELETE /api/tasks/:id          — creator or admin soft-deletes a task
-router.delete('/:id', param('id').isInt(), authenticate, tasksController.remove);
+router.delete('/:id', param('id').isInt(), authenticate, ceoActsAsAdmin, tasksController.remove);
 
 // ── Task Comments (Text + Audio) ──────────────────────────────────────────────
 const taskCommentsController = require('../controllers/taskComments.controller');

@@ -2,13 +2,13 @@ const express = require('express');
 const router  = express.Router();
 const { body, param } = require('express-validator');
 const {
-  authenticate, requireAdmin, requireAdminOrTaskApprove,
+  authenticate, ceoActsAsAdmin, requireAdmin, requireAdminOrTaskApprove,
   canApproveTasks, approveOrTeamHeadGuard, getHeadUserIds,
 } = require('../middleware/auth');
 const db = require('../config/db');
 const approvalsController = require('../controllers/approvals.controller');
 
-router.use(authenticate);
+router.use(authenticate, ceoActsAsAdmin); // CEO gets Admin-level access on this module
 
 // Owner resolver for a deadline-extension request: the task's assignee/creator
 // and the requester. A team head of any of these may approve/reject.

@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { authenticate, requireAdmin, requireAdminOrSubmenu } = require('../middleware/auth');
+const { authenticate, ceoActsAsAdmin, requireAdmin, requireAdminOrSubmenu } = require('../middleware/auth');
 const ctrl = require('../controllers/dashboard.controller');
 const advCtrl = require('../controllers/dashboardAdvanced.controller');
 
@@ -9,7 +9,7 @@ const advCtrl = require('../controllers/dashboardAdvanced.controller');
 const adminOrCeo = requireAdminOrSubmenu('dashboard', 'dashboard_ceo');
 
 // All routes require authentication
-router.use(authenticate);
+router.use(authenticate, ceoActsAsAdmin); // CEO gets Admin-level access on this module
 
 // ── Member routes ─────────────────────────────────────────────────────────────
 router.get('/member', ctrl.memberStats);
