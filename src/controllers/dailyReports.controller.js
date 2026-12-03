@@ -32,6 +32,35 @@ async function getDailyTargetsFromDB() {
   };
 }
 
+const MIN_TEXT_LENGTH = 30;
+
+/** Problems Faced and Tomorrow's Focus must each have at least 30 characters. Returns an error message or null. */
+function validateReportText({ problems_faced, tomorrow_focus }) {
+  if (String(problems_faced || '').trim().length < MIN_TEXT_LENGTH) {
+    return `Problems Faced must be at least ${MIN_TEXT_LENGTH} characters`;
+  }
+  if (String(tomorrow_focus || '').trim().length < MIN_TEXT_LENGTH) {
+    return `Tomorrow's Focus must be at least ${MIN_TEXT_LENGTH} characters`;
+  }
+  return null;
+}
+
+/** Turn a list of lead ids into the JSON stored on the report: [{ id, name, lead_id }] */
+async function buildPotentialLeads(ids) {
+  const clean = [...new Set((Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!clean.length) return null;
+  const [rows] = await db.query(
+    'SELECT id, name, business_name, lead_id FROM leads WHERE id IN (?) AND deleted = 0',
+    [clean]
+  );
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const list = clean.filter((id) => byId.has(id)).map((id) => {
+    const r = byId.get(id);
+    return { id, name: r.business_name || r.name, lead_id: r.lead_id };
+  });
+  return list.length ? JSON.stringify(list) : null;
+}
+
 /**
  * GET /api/daily-reports/auto-stats
  * Auto-fetches daily activity stats from leads & follow_ups tables
@@ -111,15 +140,19 @@ exports.autoStats = async (req, res) => {
     const totalActivity = (leadsSourced[0].count || 0) + (followUpsByType[0].total_follow_ups || 0);
     const crmUpdated = totalActivity > 0;
 
-    // 7. Hot leads today (leads with score >= 4 that had activity today)
-    const [hotLeads] = await db.query(
-      `SELECT DISTINCT l.name, l.business_name, l.lead_id
+    // 7. Potential-lead candidates: the leads this user created or followed up that day (starred leads first)
+    const me = req.user.id;
+    const [potentialCandidates] = await db.query(
+      `SELECT l.id, l.name, l.business_name, l.lead_id, l.high_potential
        FROM leads l
-       INNER JOIN lead_follow_ups f ON f.lead_id = l.id
-       WHERE f.created_at >= ? AND f.created_at <= ?
-       AND l.lead_score >= 4 AND l.deleted = 0 ${userId ? 'AND f.created_by = ?' : ''}
-       LIMIT 10`,
-      [dateStart, dateEnd, ...userParams]
+       WHERE l.deleted = 0 AND (
+         (l.created_by = ? AND l.created_at >= ? AND l.created_at <= ?)
+         OR EXISTS (SELECT 1 FROM lead_follow_ups f
+                     WHERE f.lead_id = l.id AND f.created_by = ? AND f.created_at >= ? AND f.created_at <= ?)
+       )
+       ORDER BY l.high_potential DESC, l.name ASC
+       LIMIT 300`,
+      [me, dateStart, dateEnd, me, dateStart, dateEnd]
     );
 
     // 8. Tomorrow's due follow-ups (auto-suggest)
@@ -184,7 +217,12 @@ exports.autoStats = async (req, res) => {
       },
       // Auto-suggested content
       suggestions: {
-        hot_leads: hotLeads.map(l => l.business_name || l.name).join(', '),
+        potential_candidates: potentialCandidates.map(l => ({
+          id: l.id,
+          name: l.business_name || l.name,
+          lead_id: l.lead_id,
+          starred: !!l.high_potential,
+        })),
         tomorrow_follow_ups: tomorrowFollowUps.map(f => ({
           lead_name: f.business_name || f.name,
           lead_id: f.lead_id,
@@ -342,23 +380,27 @@ exports.create = async (req, res) => {
     report_date, industries_focused, leads_sourced, instagram_outreach,
     whatsapp_outreach, email_outreach, linkedin_outreach, calls_done,
     follow_ups_done, replies_received, interested_leads, meetings_booked,
-    crm_updated, hot_leads, problems_faced, tomorrow_focus
+    crm_updated, problems_faced, tomorrow_focus, potential_lead_ids
   } = req.body;
 
+  const textError = validateReportText({ problems_faced, tomorrow_focus });
+  if (textError) return res.status(400).json({ message: textError });
+
   try {
+    const potentialLeads = await buildPotentialLeads(potential_lead_ids);
     const [result] = await db.query(
       `INSERT INTO daily_reports 
         (user_id, report_date, industries_focused, leads_sourced, instagram_outreach,
          whatsapp_outreach, email_outreach, linkedin_outreach, calls_done,
          follow_ups_done, replies_received, interested_leads, meetings_booked,
-         crm_updated, hot_leads, problems_faced, tomorrow_focus)
+         crm_updated, potential_leads, problems_faced, tomorrow_focus)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         req.user.id, report_date || new Date(), industries_focused || null,
         leads_sourced || 0, instagram_outreach || 0, whatsapp_outreach || 0,
         email_outreach || 0, linkedin_outreach || 0, calls_done || 0,
         follow_ups_done || 0, replies_received || 0, interested_leads || 0,
-        meetings_booked || 0, crm_updated ? 1 : 0, hot_leads || null,
+        meetings_booked || 0, crm_updated ? 1 : 0, potentialLeads,
         problems_faced || null, tomorrow_focus || null
       ]
     );
@@ -390,21 +432,29 @@ exports.update = async (req, res) => {
       industries_focused, leads_sourced, instagram_outreach,
       whatsapp_outreach, email_outreach, linkedin_outreach, calls_done,
       follow_ups_done, replies_received, interested_leads, meetings_booked,
-      crm_updated, hot_leads, problems_faced, tomorrow_focus
+      crm_updated, problems_faced, tomorrow_focus, potential_lead_ids
     } = req.body;
+
+    const textError = validateReportText({ problems_faced, tomorrow_focus });
+    if (textError) return res.status(400).json({ message: textError });
+
+    // Keep the saved potential leads unless the form sent a new list
+    const potentialLeads = potential_lead_ids === undefined
+      ? existing[0].potential_leads
+      : await buildPotentialLeads(potential_lead_ids);
 
     await db.query(
       `UPDATE daily_reports SET
         industries_focused = ?, leads_sourced = ?, instagram_outreach = ?,
         whatsapp_outreach = ?, email_outreach = ?, linkedin_outreach = ?, calls_done = ?,
         follow_ups_done = ?, replies_received = ?, interested_leads = ?, meetings_booked = ?,
-        crm_updated = ?, hot_leads = ?, problems_faced = ?, tomorrow_focus = ?
+        crm_updated = ?, potential_leads = ?, problems_faced = ?, tomorrow_focus = ?
        WHERE id = ?`,
       [
         industries_focused || null, leads_sourced || 0, instagram_outreach || 0,
         whatsapp_outreach || 0, email_outreach || 0, linkedin_outreach || 0, calls_done || 0,
         follow_ups_done || 0, replies_received || 0, interested_leads || 0, meetings_booked || 0,
-        crm_updated ? 1 : 0, hot_leads || null, problems_faced || null, tomorrow_focus || null,
+        crm_updated ? 1 : 0, potentialLeads, problems_faced || null, tomorrow_focus || null,
         req.params.id
       ]
     );

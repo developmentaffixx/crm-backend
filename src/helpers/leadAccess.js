@@ -95,7 +95,7 @@ async function getResearchGateFrom() {
   if (gateCache.value && Date.now() - gateCache.at < 60_000) return gateCache.value;
   let value = '9999-12-31 00:00:00'; // no rule when it has not been set up
   try {
-    const [rows] = await db.query("SELECT setting_value FROM sales_settings WHERE setting_key = 'research_gate_from'");
+    const [rows] = await db.query("SELECT setting_value FROM sales_settings WHERE setting_key = 'research_points_from'");
     if (rows[0]?.setting_value) value = rows[0].setting_value;
   } catch (e) {
     if (e.code !== 'ER_NO_SUCH_TABLE') throw e;
@@ -106,13 +106,13 @@ async function getResearchGateFrom() {
 
 const isResearchRequired = (lead, gate) => !!lead.created_at && String(lead.created_at) >= gate;
 
-/** Map of lead id -> number of research points (all SWOT points count). */
+/** Map of lead id -> number of research points (the Talk/SWOT points are separate and do not count). */
 async function researchCounts(leadIds) {
   const map = new Map();
   if (!leadIds.length) return map;
   try {
     const [rows] = await db.query(
-      'SELECT lead_id, COUNT(*) AS c FROM lead_swot WHERE lead_id IN (?) GROUP BY lead_id',
+      'SELECT lead_id, COUNT(*) AS c FROM lead_research_points WHERE lead_id IN (?) GROUP BY lead_id',
       [leadIds]
     );
     rows.forEach((r) => map.set(r.lead_id, Number(r.c)));

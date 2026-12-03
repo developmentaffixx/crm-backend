@@ -4,7 +4,7 @@ const A = require('../helpers/leadAccess');
 
 /**
  * GET /api/leads/dropdown
- * Lightweight list for dropdowns — returns id, name, business_name only
+ * Lightweight list for dropdowns â€” returns id, name, business_name only
  */
 exports.dropdown = async (req, res) => {
   try {
@@ -25,22 +25,22 @@ exports.dropdown = async (req, res) => {
   }
 };
 
-// ─── Helper: Get Financial Year key (Apr–Mar), e.g. "2627" for FY 2026-27 ────
+// â”€â”€â”€ Helper: Get Financial Year key (Aprâ€“Mar), e.g. "2627" for FY 2026-27 â”€â”€â”€â”€
 function getFinancialYearKey(date) {
-  const month = date.getMonth() + 1; // 1–12
+  const month = date.getMonth() + 1; // 1â€“12
   const year = date.getFullYear();
   const fyStart = month >= 4 ? year : year - 1;
   const fyEnd = fyStart + 1;
   return `${String(fyStart).slice(-2)}${String(fyEnd).slice(-2)}`; // e.g. "2627"
 }
 
-// ─── Helper: Generate Lead ID (LD-YYMMDD-###) — Race-condition safe ──────────
+// â”€â”€â”€ Helper: Generate Lead ID (LD-YYMMDD-###) â€” Race-condition safe â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 async function generateLeadId(connection, customDate) {
   const now = customDate ? new Date(customDate) : new Date();
   const yy = String(now.getFullYear()).slice(-2);
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
-  const fyKey = getFinancialYearKey(now); // e.g. "2627" for FY Apr 2026–Mar 2027
+  const fyKey = getFinancialYearKey(now); // e.g. "2627" for FY Apr 2026â€“Mar 2027
   const prefix = `LD-${yy}${mm}${dd}`;
 
   // Atomic increment using INSERT ... ON DUPLICATE KEY UPDATE
@@ -85,6 +85,7 @@ exports.list = async (req, res) => {
     if (industry)    { where += ' AND l.industry = ?';    params.push(industry); }
     if (lead_stage)  { where += ' AND l.lead_stage = ?';  params.push(lead_stage); }
     if (assigned_to) { where += ' AND l.assigned_to = ?'; params.push(assigned_to); }
+    if (req.query.high_potential === '1' || req.query.high_potential === 'true') where += ' AND l.high_potential = 1';
     // Drill-down from the hourly lead count: who created it, on which day, in which hour
     if (created_by && A.toIntOrNull(created_by)) { where += ' AND l.created_by = ?'; params.push(A.toIntOrNull(created_by)); }
     if (created_on && /^\d{4}-\d{2}-\d{2}$/.test(created_on)) { where += ' AND DATE(l.created_at) = ?'; params.push(created_on); }
@@ -146,7 +147,7 @@ exports.list = async (req, res) => {
               CONCAT(u_assigned.first_name, ' ', u_assigned.last_name) AS assigned_to_name,
               CONCAT(u_created.first_name,  ' ', u_created.last_name)  AS created_by_name,
               lf.follow_up_date AS next_follow_up_date,
-              (SELECT COUNT(*) FROM lead_swot s WHERE s.lead_id = l.id) AS research_points
+              (SELECT COUNT(*) FROM lead_research_points s WHERE s.lead_id = l.id) AS research_points
        FROM ${fromSql}
        LEFT JOIN users u_assigned ON u_assigned.id = l.assigned_to
        LEFT JOIN users u_created  ON u_created.id  = l.created_by
@@ -334,7 +335,7 @@ exports.getOne = async (req, res) => {
       lead.assignment_history = [];
     }
 
-    // Research points (the "Talk" points) and whether the 5-point rule applies to this lead
+    // Research points (separate from the "Talk" points) and whether the 5-point rule applies to this lead
     const counts = await A.researchCounts([lead.id]);
     lead.research_points = counts.get(lead.id) || 0;
     lead.research_required = A.isResearchRequired(lead, await A.getResearchGateFrom()) ? 1 : 0;
@@ -393,7 +394,7 @@ exports.create = async (req, res) => {
       }
     }
 
-    // Generate lead_id (race-condition safe) — uses custom date if provided
+    // Generate lead_id (race-condition safe) â€” uses custom date if provided
     const lead_id = await generateLeadId(null, created_at || null);
 
     const [result] = await db.query(
@@ -491,7 +492,7 @@ exports.update = async (req, res) => {
     const updates = {};
     allowed.forEach(f => {
       if (req.body[f] !== undefined) {
-        // Handle interested_services array → comma-separated string
+        // Handle interested_services array â†’ comma-separated string
         if (f === 'interested_services' && Array.isArray(req.body[f])) {
           updates[f] = req.body[f].join(',');
         } else {
@@ -500,7 +501,7 @@ exports.update = async (req, res) => {
       }
     });
 
-    // Fix 1 & 4: created_at and lead_id are read-only after creation — ignore any incoming value
+    // Fix 1 & 4: created_at and lead_id are read-only after creation â€” ignore any incoming value
     // (removing the old date-change / lead_id regeneration block that was causing the 500 crash)
 
     // Who owns the lead is changed only by a coordinator / admin, and is recorded in the assignment history.
@@ -572,7 +573,7 @@ exports.update = async (req, res) => {
 };
 
 /**
- * PATCH /api/leads/:id/status — Quick stage change (updates lead_stage as the single pipeline field)
+ * PATCH /api/leads/:id/status â€” Quick stage change (updates lead_stage as the single pipeline field)
  */
 exports.updateStatus = async (req, res) => {
   try {
@@ -580,7 +581,7 @@ exports.updateStatus = async (req, res) => {
     const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
     if (!status) return res.status(400).json({ message: 'Stage is required' });
 
-    const validStages = ['New', 'Contacted', 'Replied', 'Interested', 'Qualified', 'Meeting', 'Proposal', 'Negotiation', 'Won', 'Lost'];
+    const validStages = ['New', 'Contacted', 'Replied', 'Interested', 'Qualified', 'Meeting', 'Proposal', 'Negotiation', 'Long R&R', 'Won', 'Lost'];
     if (!validStages.includes(status)) {
       return res.status(400).json({ message: 'Invalid stage value' });
     }
@@ -604,8 +605,8 @@ exports.updateStatus = async (req, res) => {
     );
 
     // Auto-derive temperature and score from new stage
-    const stageTemperature = { 'New': 'cold', 'Contacted': 'cold', 'Replied': 'cold', 'Interested': 'warm', 'Qualified': 'warm', 'Meeting': 'hot', 'Proposal': 'hot', 'Negotiation': 'hot', 'Won': 'hot', 'Lost': 'cold' };
-    const stageScore = { 'New': 1, 'Contacted': 1, 'Replied': 2, 'Interested': 3, 'Qualified': 3, 'Meeting': 4, 'Proposal': 4, 'Negotiation': 4, 'Won': 5, 'Lost': 1 };
+    const stageTemperature = { 'New': 'cold', 'Contacted': 'cold', 'Replied': 'cold', 'Interested': 'warm', 'Qualified': 'warm', 'Meeting': 'hot', 'Proposal': 'hot', 'Negotiation': 'hot', 'Long R&R': 'warm', 'Won': 'hot', 'Lost': 'cold' };
+    const stageScore = { 'New': 1, 'Contacted': 1, 'Replied': 2, 'Interested': 3, 'Qualified': 3, 'Meeting': 4, 'Proposal': 4, 'Negotiation': 4, 'Long R&R': 3, 'Won': 5, 'Lost': 1 };
     const temperature = stageTemperature[status] || 'cold';
     const lead_score = stageScore[status] || 1;
 
@@ -663,7 +664,7 @@ exports.remove = async (req, res) => {
   }
 };
 
-// ─── Helper: Auto-derive lead_stage, lead_score, and temperature from follow-up outcome ─────
+// â”€â”€â”€ Helper: Auto-derive lead_stage, lead_score, and temperature from follow-up outcome â”€â”€â”€â”€â”€
 function deriveStageAndScore(outcome) {
   const map = {
     // Contact Outcomes
@@ -689,6 +690,28 @@ function deriveStageAndScore(outcome) {
 }
 
 /**
+ * PUT /api/leads/:id/high-potential   Body: { value: true|false }
+ * Manual star mark. Anyone who can see the lead can set or clear it.
+ */
+exports.setHighPotential = async (req, res) => {
+  try {
+    const [rows] = await db.query('SELECT * FROM leads WHERE id = ? AND deleted = 0', [req.params.id]);
+    if (rows.length === 0) return res.status(404).json({ message: 'Lead not found' });
+    if (!(await A.canViewLead(req.user, rows[0]))) return res.status(403).json({ message: 'Access denied' });
+
+    const value = req.body.value === true || req.body.value === 1 || req.body.value === '1' || req.body.value === 'true';
+    await db.query(
+      'UPDATE leads SET high_potential = ?, high_potential_by = ?, high_potential_at = ? WHERE id = ?',
+      [value ? 1 : 0, value ? req.user.id : null, value ? new Date() : null, rows[0].id]
+    );
+    return res.json({ id: rows[0].id, high_potential: value ? 1 : 0 });
+  } catch (err) {
+    console.error('Set high potential error:', err);
+    return res.status(500).json({ message: 'Server error' });
+  }
+};
+
+/**
  * POST /api/leads/:id/follow-ups
  */
 exports.addFollowUp = async (req, res) => {
@@ -709,6 +732,17 @@ exports.addFollowUp = async (req, res) => {
       return res.status(400).json({ message: 'Next follow-up date is required' });
     }
 
+    // Research points must be filled before follow-ups can be added (admins are exempt)
+    if (!req.user.is_admin && A.isResearchRequired(rows[0], await A.getResearchGateFrom())) {
+      const have = (await A.researchCounts([rows[0].id])).get(rows[0].id) || 0;
+      if (have < A.RESEARCH_POINTS_REQUIRED) {
+        return res.status(400).json({
+          code: 'RESEARCH_POINTS_REQUIRED',
+          message: `Add ${A.RESEARCH_POINTS_REQUIRED} research points to this lead before adding a follow-up (has ${have}).`,
+        });
+      }
+    }
+
     const [result] = await db.query(
       'INSERT INTO lead_follow_ups (lead_id, type, outcome, note, follow_up_date, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [req.params.id, type || 'Phone Call', outcome || null, note, follow_up_date || null, req.user.id, created_at || new Date()]
@@ -721,8 +755,8 @@ exports.addFollowUp = async (req, res) => {
     if (lead_stage) {
       leadUpdates.lead_stage = lead_stage; // manual override takes priority
     } else if (auto?.stage) {
-      // Only auto-advance — never go backwards (except to Lost/Won)
-      const stageOrder = ['New','Contacted','Replied','Interested','Qualified','Meeting','Proposal','Negotiation','Won','Lost'];
+      // Only auto-advance â€” never go backwards (except to Lost/Won)
+      const stageOrder = ['New','Contacted','Replied','Interested','Qualified','Meeting','Proposal','Negotiation','Long R&R','Won','Lost'];
       const [currentLead] = await db.query('SELECT lead_stage, lead_score, temperature FROM leads WHERE id = ?', [req.params.id]);
       const currentStageIdx = stageOrder.indexOf(currentLead[0]?.lead_stage || 'New');
       const newStageIdx = stageOrder.indexOf(auto.stage);
@@ -795,7 +829,7 @@ exports.addFollowUp = async (req, res) => {
 };
 
 /**
- * PUT /api/leads/:id/follow-ups/:followUpId — Update a follow-up
+ * PUT /api/leads/:id/follow-ups/:followUpId â€” Update a follow-up
  */
 exports.updateFollowUp = async (req, res) => {
   try {
@@ -915,7 +949,7 @@ exports.getFollowUpReminders = async (req, res) => {
   }
 };
 
-// ─── Helper: Generate Client Code (AFXCL###) ─────────────────────────────────
+// â”€â”€â”€ Helper: Generate Client Code (AFXCL###) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 async function generateClientCode() {
   const [rows] = await db.query(
     `SELECT MAX(CAST(SUBSTRING(client_code, 6) AS UNSIGNED)) AS max_seq FROM leads WHERE client_code IS NOT NULL AND client_code LIKE 'AFXCL%'`
@@ -952,7 +986,7 @@ exports.getFollowUpCustomOptions = async (req, res) => {
 
 /**
  * POST /api/leads/:id/convert
- * Convert a lead to client (set status = 'Won') — Admin only
+ * Convert a lead to client (set status = 'Won') â€” Admin only
  */
 exports.convert = async (req, res) => {
   try {
@@ -1108,7 +1142,7 @@ exports.getFilterOptions = async (req, res) => {
     // Predefined options (always shown regardless of DB data)
     const predefinedStatuses = ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation', 'Converted', 'Lost'];
     const predefinedSources = ['Google', 'Facebook', 'Instagram', 'LinkedIn', 'Referral', 'Cold Call', 'Website', 'WhatsApp', 'Event', 'Other'];
-    const predefinedStages = ['New', 'Contacted', 'Replied', 'Interested', 'Qualified', 'Meeting', 'Proposal', 'Negotiation', 'Won', 'Lost'];
+    const predefinedStages = ['New', 'Contacted', 'Replied', 'Interested', 'Qualified', 'Meeting', 'Proposal', 'Negotiation', 'Long R&R', 'Won', 'Lost'];
 
     // Get additional values from DB that may not be in predefined lists
     const [dbSources] = await db.query(

@@ -6,6 +6,7 @@ const leadsController = require('../controllers/leads.controller');
 const leadSummaryController = require('../controllers/leadSummary.controller');
 const leadSwotController = require('../controllers/leadSwot.controller');
 const leadSwotNotesController = require('../controllers/leadSwotNotes.controller');
+const leadResearchController = require('../controllers/leadResearch.controller');
 const leadQualificationController = require('../controllers/leadQualification.controller');
 const leadQualificationScoreController = require('../controllers/leadQualificationScore.controller');
 const googleSheetSyncController = require('../controllers/googleSheetSync.controller');
@@ -99,6 +100,15 @@ router.put(
 
 // POST /api/leads/:id/summary — generate AI summary + next action
 router.post('/:id/summary', param('id').isInt(), leadSummaryController.generateSummary);
+
+// PUT  /api/leads/:id/high-potential — star / un-star a lead
+router.put('/:id/high-potential', param('id').isInt(), leadsController.setHighPotential);
+
+// ── Research points (separate from Talk) ──────────────────────────────────────
+router.get('/:id/research-points', param('id').isInt(), leadResearchController.list);
+router.post('/:id/research-points', param('id').isInt(), leadResearchController.add);
+router.put('/:id/research-points/:pointId', [param('id').isInt(), param('pointId').isInt()], leadResearchController.update);
+router.delete('/:id/research-points/:pointId', [param('id').isInt(), param('pointId').isInt()], leadResearchController.remove);
 
 // ── SWOT (Talk) ───────────────────────────────────────────────────────────────
 
