@@ -4,7 +4,7 @@ const A = require('../helpers/leadAccess');
 
 /**
  * GET /api/leads/dropdown
- * Lightweight list for dropdowns â€” returns id, name, business_name only
+ * Lightweight list for dropdowns — returns id, name, business_name only
  */
 exports.dropdown = async (req, res) => {
   try {
@@ -25,22 +25,22 @@ exports.dropdown = async (req, res) => {
   }
 };
 
-// â”€â”€â”€ Helper: Get Financial Year key (Aprâ€“Mar), e.g. "2627" for FY 2026-27 â”€â”€â”€â”€
+// ─── Helper: Get Financial Year key (Apr–Mar), e.g. "2627" for FY 2026-27 ────
 function getFinancialYearKey(date) {
-  const month = date.getMonth() + 1; // 1â€“12
+  const month = date.getMonth() + 1; // 1–12
   const year = date.getFullYear();
   const fyStart = month >= 4 ? year : year - 1;
   const fyEnd = fyStart + 1;
   return `${String(fyStart).slice(-2)}${String(fyEnd).slice(-2)}`; // e.g. "2627"
 }
 
-// â”€â”€â”€ Helper: Generate Lead ID (LD-YYMMDD-###) â€” Race-condition safe â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Helper: Generate Lead ID (LD-YYMMDD-###) — Race-condition safe ──────────
 async function generateLeadId(connection, customDate) {
   const now = customDate ? new Date(customDate) : new Date();
   const yy = String(now.getFullYear()).slice(-2);
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const dd = String(now.getDate()).padStart(2, '0');
-  const fyKey = getFinancialYearKey(now); // e.g. "2627" for FY Apr 2026â€“Mar 2027
+  const fyKey = getFinancialYearKey(now); // e.g. "2627" for FY Apr 2026–Mar 2027
   const prefix = `LD-${yy}${mm}${dd}`;
 
   // Atomic increment using INSERT ... ON DUPLICATE KEY UPDATE
@@ -407,7 +407,7 @@ exports.create = async (req, res) => {
       }
     }
 
-    // Generate lead_id (race-condition safe) â€” uses custom date if provided
+    // Generate lead_id (race-condition safe) — uses custom date if provided
     const lead_id = await generateLeadId(null, created_at || null);
 
     const [result] = await db.query(
@@ -505,7 +505,7 @@ exports.update = async (req, res) => {
     const updates = {};
     allowed.forEach(f => {
       if (req.body[f] !== undefined) {
-        // Handle interested_services array â†’ comma-separated string
+        // Handle interested_services array → comma-separated string
         if (f === 'interested_services' && Array.isArray(req.body[f])) {
           updates[f] = req.body[f].join(',');
         } else {
@@ -514,7 +514,7 @@ exports.update = async (req, res) => {
       }
     });
 
-    // Fix 1 & 4: created_at and lead_id are read-only after creation â€” ignore any incoming value
+    // Fix 1 & 4: created_at and lead_id are read-only after creation — ignore any incoming value
     // (removing the old date-change / lead_id regeneration block that was causing the 500 crash)
 
     // Who owns the lead is changed only by a coordinator / admin, and is recorded in the assignment history.
@@ -586,7 +586,7 @@ exports.update = async (req, res) => {
 };
 
 /**
- * PATCH /api/leads/:id/status â€” Quick stage change (updates lead_stage as the single pipeline field)
+ * PATCH /api/leads/:id/status — Quick stage change (updates lead_stage as the single pipeline field)
  */
 exports.updateStatus = async (req, res) => {
   try {
@@ -677,7 +677,7 @@ exports.remove = async (req, res) => {
   }
 };
 
-// â”€â”€â”€ Helper: Auto-derive lead_stage, lead_score, and temperature from follow-up outcome â”€â”€â”€â”€â”€
+// ─── Helper: Auto-derive lead_stage, lead_score, and temperature from follow-up outcome ─────
 function deriveStageAndScore(outcome) {
   const map = {
     // Contact Outcomes
@@ -768,7 +768,7 @@ exports.addFollowUp = async (req, res) => {
     if (lead_stage) {
       leadUpdates.lead_stage = lead_stage; // manual override takes priority
     } else if (auto?.stage) {
-      // Only auto-advance â€” never go backwards (except to Lost/Won)
+      // Only auto-advance — never go backwards (except to Lost/Won)
       const stageOrder = ['New','Contacted','Replied','Interested','Qualified','Meeting','Proposal','Negotiation','Long R&R','Won','Lost'];
       const [currentLead] = await db.query('SELECT lead_stage, lead_score, temperature FROM leads WHERE id = ?', [req.params.id]);
       const currentStageIdx = stageOrder.indexOf(currentLead[0]?.lead_stage || 'New');
@@ -842,7 +842,7 @@ exports.addFollowUp = async (req, res) => {
 };
 
 /**
- * PUT /api/leads/:id/follow-ups/:followUpId â€” Update a follow-up
+ * PUT /api/leads/:id/follow-ups/:followUpId — Update a follow-up
  */
 exports.updateFollowUp = async (req, res) => {
   try {
@@ -962,7 +962,7 @@ exports.getFollowUpReminders = async (req, res) => {
   }
 };
 
-// â”€â”€â”€ Helper: Generate Client Code (AFXCL###) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Helper: Generate Client Code (AFXCL###) ─────────────────────────────────
 async function generateClientCode() {
   const [rows] = await db.query(
     `SELECT MAX(CAST(SUBSTRING(client_code, 6) AS UNSIGNED)) AS max_seq FROM leads WHERE client_code IS NOT NULL AND client_code LIKE 'AFXCL%'`
@@ -999,7 +999,7 @@ exports.getFollowUpCustomOptions = async (req, res) => {
 
 /**
  * POST /api/leads/:id/convert
- * Convert a lead to client (set status = 'Won') â€” Admin only
+ * Convert a lead to client (set status = 'Won') — Admin only
  */
 exports.convert = async (req, res) => {
   try {
