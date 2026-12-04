@@ -54,6 +54,22 @@ async function ensureLeadTables() {
       [now]
     );
 
+    // One live Google Sheet per user. Completed rows are imported into the CRM every minute.
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS lead_sheet_links (
+        id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        user_id         INT UNSIGNED NOT NULL,
+        spreadsheet_id  VARCHAR(120) NOT NULL,
+        sheet_name      VARCHAR(100) DEFAULT NULL,
+        enabled         TINYINT(1) NOT NULL DEFAULT 1,
+        last_synced_at  DATETIME DEFAULT NULL,
+        last_error      VARCHAR(255) DEFAULT NULL,
+        created_by      INT UNSIGNED DEFAULT NULL,
+        created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_lsl_user (user_id)
+      ) ENGINE=InnoDB
+    `);
+
     // Manual "High Potential" star on a lead
     for (const col of [
       'high_potential TINYINT(1) NOT NULL DEFAULT 0',

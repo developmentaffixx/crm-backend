@@ -54,12 +54,13 @@ function getServiceAccountEmail() {
 }
 
 // ─── Helper: Get authenticated Google Sheets client ──────────────────────────
-function getSheetsClient() {
+function getSheetsClient(write = false) {
+  const SCOPE = write ? 'https://www.googleapis.com/auth/spreadsheets' : 'https://www.googleapis.com/auth/spreadsheets.readonly';
   // Option 1: Use a key file path from env
   if (process.env.GOOGLE_APPLICATION_CREDENTIALS && fs.existsSync(process.env.GOOGLE_APPLICATION_CREDENTIALS)) {
     const auth = new google.auth.GoogleAuth({
       keyFile: process.env.GOOGLE_APPLICATION_CREDENTIALS,
-      scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
+      scopes: [SCOPE],
     });
     return google.sheets({ version: 'v4', auth });
   }
@@ -69,7 +70,7 @@ function getSheetsClient() {
   if (fs.existsSync(defaultCredsPath)) {
     const auth = new google.auth.GoogleAuth({
       keyFile: defaultCredsPath,
-      scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
+      scopes: [SCOPE],
     });
     return google.sheets({ version: 'v4', auth });
   }
@@ -107,7 +108,7 @@ function getSheetsClient() {
 
   const auth = new google.auth.GoogleAuth({
     credentials,
-    scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
+    scopes: [SCOPE],
   });
   return google.sheets({ version: 'v4', auth });
 }
@@ -405,3 +406,9 @@ exports.getSyncInfo = async (req, res) => {
     return res.status(500).json({ message: 'Failed to retrieve Google Sheet sync info' });
   }
 };
+
+
+// Shared with the live per-user sheet importer
+exports.getSheetsClient = getSheetsClient;
+exports.getServiceAccountEmail = getServiceAccountEmail;
+exports.generateLeadId = generateLeadId;

@@ -12,6 +12,7 @@ const settingsRoutes  = require('./src/routes/settings.routes');
 const emailRoutes     = require('./src/routes/email.routes');
 const companyRoutes   = require('./src/routes/company.routes');
 const leadsRoutes     = require('./src/routes/leads.routes');
+const leadSheetsRoutes = require('./src/routes/leadSheets.routes');
 const invoicesRoutes  = require('./src/routes/invoices.routes');
 const expensesRoutes  = require('./src/routes/expenses.routes');
 const capitalRoutes   = require('./src/routes/capital.routes');
@@ -122,6 +123,7 @@ app.use('/api/users',     usersRoutes);
 app.use('/api/settings/email', emailRoutes);
 app.use('/api/settings/company', companyRoutes);
 app.use('/api/settings',  settingsRoutes);
+app.use('/api/lead-sheets',       leadSheetsRoutes);
 app.use('/api/leads',            leadsRoutes);
 app.use('/api/invoices',         invoicesRoutes);
 app.use('/api/expenses',         expensesRoutes);
@@ -304,6 +306,10 @@ server.listen(PORT, () => {
   // ── Start CEO Reminders Cron (every 5 min: due-soon + overdue alerts) ──────
   const { startCeoRemindersCron } = require('./src/jobs/ceoRemindersCron');
   startCeoRemindersCron();
+
+// ── Start Lead Sheets Cron (every minute: import rows from each user's live Google Sheet) ──
+const { startLeadSheetsCron } = require('./src/jobs/leadSheetsCron');
+startLeadSheetsCron();
 
   // ── Start Sales Meetings Cron (every 5 min: reminders, acceptance escalation, missing prep/report) ──
   const { startSalesMeetingsCron } = require('./src/jobs/salesMeetingsCron');
