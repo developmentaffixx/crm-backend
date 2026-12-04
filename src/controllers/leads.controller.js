@@ -86,6 +86,14 @@ exports.list = async (req, res) => {
     if (lead_stage)  { where += ' AND l.lead_stage = ?';  params.push(lead_stage); }
     if (assigned_to) { where += ' AND l.assigned_to = ?'; params.push(assigned_to); }
     if (req.query.high_potential === '1' || req.query.high_potential === 'true') where += ' AND l.high_potential = 1';
+
+    // Leads held to the research-points rule that still have fewer than the required points
+    const researchGate = await A.getResearchGateFrom();
+    const needsResearchSql = `(l.created_at >= ? AND (SELECT COUNT(*) FROM lead_research_points rp WHERE rp.lead_id = l.id) < ${A.RESEARCH_POINTS_REQUIRED})`;
+    if (req.query.needs_research === '1' || req.query.needs_research === 'true') {
+      where += ` AND ${needsResearchSql}`;
+      params.push(researchGate);
+    }
     // Drill-down from the hourly lead count: who created it, on which day, in which hour
     if (created_by && A.toIntOrNull(created_by)) { where += ' AND l.created_by = ?'; params.push(A.toIntOrNull(created_by)); }
     if (created_on && /^\d{4}-\d{2}-\d{2}$/.test(created_on)) { where += ' AND DATE(l.created_at) = ?'; params.push(created_on); }
@@ -130,7 +138,12 @@ exports.list = async (req, res) => {
        FROM ${fromSql} WHERE ${where}`,
       params
     );
+    const [needsRows] = await db.query(
+      `SELECT COUNT(*) AS c FROM ${fromSql} WHERE ${where} AND ${needsResearchSql}`,
+      [...params, researchGate]
+    );
     const summary = {
+      needs_research: Number(needsRows[0].c) || 0,
       total: summaryRows[0].total || 0,
       hot: summaryRows[0].hot || 0,
       warm: summaryRows[0].warm || 0,

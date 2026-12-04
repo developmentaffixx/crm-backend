@@ -70,6 +70,13 @@ async function ensureLeadTables() {
       ) ENGINE=InnoDB
     `);
 
+    // Research points typed in a user's Google Sheet keep their column slot (1-5) so edits update the same point
+    try {
+      await db.query('ALTER TABLE lead_research_points ADD COLUMN sheet_slot TINYINT UNSIGNED DEFAULT NULL');
+    } catch (e) {
+      if (e.code !== 'ER_DUP_FIELDNAME') throw e;
+    }
+
     // Manual "High Potential" star on a lead
     for (const col of [
       'high_potential TINYINT(1) NOT NULL DEFAULT 0',
