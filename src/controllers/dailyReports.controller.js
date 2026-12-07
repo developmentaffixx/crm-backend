@@ -32,6 +32,24 @@ async function getDailyTargetsFromDB() {
   };
 }
 
+/** Today's date in IST (YYYY-MM-DD), so reports roll over at IST midnight, not UTC midnight. */
+const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+/** Follow-up rows the CRM writes itself. They are not outreach the person did. */
+const SYSTEM_FOLLOW_UP_TYPES_SQL = "('Stage Change', 'Initial Follow-up')";
+
+/**
+ * One KPI as a percentage of its target minimum, capped at 100 so a strong KPI cannot hide a weak one.
+ * Returns null when the target is not set (min and max are 0), so it is left out of the average.
+ */
+function kpiScore(actual, target) {
+  const min = Number(target?.min) || 0;
+  const max = Number(target?.max) || 0;
+  if (min <= 0 && max <= 0) return null;
+  const base = min > 0 ? min : max;
+  return Math.min(100, ((Number(actual) || 0) / base) * 100);
+}
+
 const MIN_TEXT_LENGTH = 30;
 
 /** Problems Faced and Tomorrow's Focus must each have at least 30 characters. Returns an error message or null. */
@@ -69,7 +87,7 @@ async function buildPotentialLeads(ids) {
 exports.autoStats = async (req, res) => {
   try {
     const { date } = req.query;
-    const targetDate = date || new Date().toISOString().split('T')[0];
+    const targetDate = (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) ? date : todayIST();
     const userId = (!req.user.is_admin) ? req.user.id : (req.query.user_id || null);
 
     // Use date range to avoid timezone issues (start of day to end of day)
@@ -95,7 +113,8 @@ exports.autoStats = async (req, res) => {
         COALESCE(SUM(CASE WHEN type IN ('Email', 'Email Sent') THEN 1 ELSE 0 END), 0) AS email_outreach,
         COALESCE(SUM(CASE WHEN type IN ('LinkedIn', 'LinkedIn Message') THEN 1 ELSE 0 END), 0) AS linkedin_outreach,
         COALESCE(SUM(CASE WHEN type IN ('Call', 'Phone Call') THEN 1 ELSE 0 END), 0) AS calls_done,
-        COUNT(*) AS total_follow_ups
+        COALESCE(SUM(CASE WHEN COALESCE(type, '') NOT IN ${SYSTEM_FOLLOW_UP_TYPES_SQL} THEN 1 ELSE 0 END), 0) AS total_follow_ups,
+        COUNT(*) AS all_activity
        FROM lead_follow_ups
        WHERE created_at >= ? AND created_at <= ? ${userId ? 'AND created_by = ?' : ''}`,
       [dateStart, dateEnd, ...userParams]
@@ -115,6 +134,7 @@ exports.autoStats = async (req, res) => {
     const [pageMeetings] = await db.query(
       `SELECT COUNT(*) AS count FROM sales_meetings
        WHERE created_at >= ? AND created_at <= ? AND deleted = 0 AND reschedule_of IS NULL
+       AND COALESCE(outcome, '') <> 'cancelled'
        ${userId ? 'AND created_by = ?' : ''}`,
       [dateStart, dateEnd, ...userParams]
     );
@@ -137,7 +157,7 @@ exports.autoStats = async (req, res) => {
     );
 
     // 6. CRM updated (any activity today = yes)
-    const totalActivity = (leadsSourced[0].count || 0) + (followUpsByType[0].total_follow_ups || 0);
+    const totalActivity = (leadsSourced[0].count || 0) + (Number(followUpsByType[0].all_activity) || 0);
     const crmUpdated = totalActivity > 0;
 
     // 7. Potential-lead candidates: the leads this user created or followed up that day (starred leads first)
@@ -178,7 +198,7 @@ exports.autoStats = async (req, res) => {
         COALESCE(SUM(CASE WHEN status = 'Won' THEN 1 ELSE 0 END), 0) AS conversions_this_month,
         COALESCE(SUM(CASE WHEN status = 'Won' THEN expected_revenue ELSE 0 END), 0) AS revenue_closed_this_month
        FROM leads
-       WHERE DATE(updated_at) >= ? AND DATE(updated_at) <= LAST_DAY(?)
+       WHERE DATE(COALESCE(converted_at, updated_at)) >= ? AND DATE(COALESCE(converted_at, updated_at)) <= LAST_DAY(?)
        AND status = 'Won' AND deleted = 0
        ${userId ? 'AND (assigned_to = ? OR created_by = ?)' : ''}`,
       [monthStart, monthStart, ...(userId ? [userId, userId] : [])]
@@ -305,24 +325,15 @@ exports.list = async (req, res) => {
     const DAILY_TARGETS = await getDailyTargetsFromDB();
     const reports = rows.map(row => {
       const totalOutreach = row.total_outreach;
-      const scores = [];
 
-      // Calculate percentage for each KPI
-      if (DAILY_TARGETS.leads_sourced.max > 0) {
-        scores.push(row.leads_sourced / DAILY_TARGETS.leads_sourced.min * 100);
-      }
-      if (DAILY_TARGETS.total_outreach.max > 0) {
-        scores.push(totalOutreach / DAILY_TARGETS.total_outreach.min * 100);
-      }
-      if (DAILY_TARGETS.follow_ups_done.max > 0) {
-        scores.push(row.follow_ups_done / DAILY_TARGETS.follow_ups_done.min * 100);
-      }
-      if (DAILY_TARGETS.calls_done.max > 0) {
-        scores.push(row.calls_done / DAILY_TARGETS.calls_done.min * 100);
-      }
-      if (DAILY_TARGETS.meetings_booked.max > 0) {
-        scores.push(row.meetings_booked / DAILY_TARGETS.meetings_booked.min * 100);
-      }
+      // Percentage for each KPI (capped at 100, skipped when its target is not set)
+      const scores = [
+        kpiScore(row.leads_sourced, DAILY_TARGETS.leads_sourced),
+        kpiScore(totalOutreach, DAILY_TARGETS.total_outreach),
+        kpiScore(row.follow_ups_done, DAILY_TARGETS.follow_ups_done),
+        kpiScore(row.calls_done, DAILY_TARGETS.calls_done),
+        kpiScore(row.meetings_booked, DAILY_TARGETS.meetings_booked),
+      ].filter((s) => s !== null);
 
       const avgScore = scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
       let status = 'red';

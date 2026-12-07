@@ -84,6 +84,26 @@ async function canViewLead(user, lead) {
   }
 }
 
+/**
+ * Route middleware for /api/leads/:id/... routes that read or write data of one lead
+ * (follow-ups, SWOT, qualification, summary). Same rule as opening the lead: 404 when it
+ * does not exist, 403 when the user may not see it.
+ */
+async function requireLeadAccess(req, res, next) {
+  try {
+    const [rows] = await db.query(
+      'SELECT id, assigned_to, created_by FROM leads WHERE id = ? AND deleted = 0',
+      [req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Lead not found' });
+    if (!(await canViewLead(req.user, rows[0]))) return res.status(403).json({ message: 'Access denied' });
+    return next();
+  } catch (err) {
+    console.error('requireLeadAccess error:', err);
+    return res.status(500).json({ message: 'Server error' });
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // RESEARCH POINTS
 // ─────────────────────────────────────────────────────────────────────────────
@@ -323,6 +343,7 @@ module.exports = {
   canAssignLeads,
   leadScope,
   canViewLead,
+  requireLeadAccess,
   getResearchGateFrom,
   isResearchRequired,
   researchCounts,

@@ -3,38 +3,8 @@ const fs = require('fs');
 const { google } = require('googleapis');
 const db = require('../config/db');
 
-// ─── Helper: Get Financial Year key (Apr–Mar) ────────────────────────────────
-function getFinancialYearKey(date) {
-  const month = date.getMonth() + 1;
-  const year = date.getFullYear();
-  const fyStart = month >= 4 ? year : year - 1;
-  const fyEnd = fyStart + 1;
-  return `${String(fyStart).slice(-2)}${String(fyEnd).slice(-2)}`;
-}
+const { generateLeadId } = require('../helpers/leadIds');
 
-// ─── Helper: Generate Lead ID (same logic as leads controller) ───────────────
-async function generateLeadId(connection, customDate) {
-  const now = customDate ? new Date(customDate) : new Date();
-  const yy = String(now.getFullYear()).slice(-2);
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  const fyKey = getFinancialYearKey(now);
-  const prefix = `LD-${yy}${mm}${dd}`;
-
-  const conn = connection || db;
-  await conn.query(
-    `INSERT INTO lead_id_sequence (ym_key, last_seq) VALUES (?, 1)
-     ON DUPLICATE KEY UPDATE last_seq = last_seq + 1`,
-    [fyKey]
-  );
-
-  const [rows] = await conn.query(
-    'SELECT last_seq FROM lead_id_sequence WHERE ym_key = ?',
-    [fyKey]
-  );
-  const seq = String(rows[0].last_seq).padStart(3, '0');
-  return `${prefix}-${seq}`;
-}
 
 // ─── Helper: Get service account email ───────────────────────────────────────
 function getServiceAccountEmail() {
@@ -289,7 +259,7 @@ exports.syncFromGoogleSheet = async (req, res) => {
         const socialLink = lead.social_link;
         delete lead.social_link;
 
-        await db.query(
+        const [insertResult] = await db.query(
           `INSERT INTO leads (lead_id, name, business_name, industry, service_required, phone, email,
             address, temperature, source, resource, status, assigned_to, created_by, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
@@ -311,7 +281,9 @@ exports.syncFromGoogleSheet = async (req, res) => {
           ]
         );
 
-        const insertId = (await db.query('SELECT LAST_INSERT_ID() as id'))[0][0].id;
+        // insertId comes from the INSERT itself. A separate SELECT LAST_INSERT_ID() on the pool
+        // could run on another connection and return another request's id.
+        const insertId = insertResult.insertId;
 
         // Insert social link if provided
         if (socialLink) {

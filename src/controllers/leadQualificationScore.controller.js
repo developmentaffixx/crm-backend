@@ -1,5 +1,8 @@
 const db = require('../config/db');
 
+/** One criterion rating: a whole number from 0 to 5 */
+const rate = (v) => Math.min(5, Math.max(0, parseInt(v, 10) || 0));
+
 /**
  * GET /api/leads/:id/qualification-score
  * Fetch qualification score for a lead
@@ -74,14 +77,14 @@ exports.saveScore = async (req, res) => {
     } = scores;
 
     // Calculate total and priority on server side for consistency
-    const totalScore = (parseInt(industry_fit) || 0) +
-      (parseInt(business_potential) || 0) +
-      (parseInt(marketing_need) || 0) +
-      (parseInt(growth_potential) || 0) +
-      (parseInt(budget_potential) || 0) +
-      (parseInt(decision_maker_access) || 0) +
-      (parseInt(timing_urgency) || 0) +
-      (parseInt(digital_gap) || 0);
+    const totalScore = (rate(industry_fit)) +
+      (rate(business_potential)) +
+      (rate(marketing_need)) +
+      (rate(growth_potential)) +
+      (rate(budget_potential)) +
+      (rate(decision_maker_access)) +
+      (rate(timing_urgency)) +
+      (rate(digital_gap));
 
     let computedPriority;
     if (totalScore >= 32) computedPriority = 'HOT';
@@ -97,14 +100,14 @@ exports.saveScore = async (req, res) => {
 
     const fields = {
       lead_id: leadId,
-      industry_fit: parseInt(industry_fit) || 0,
-      business_potential: parseInt(business_potential) || 0,
-      marketing_need: parseInt(marketing_need) || 0,
-      growth_potential: parseInt(growth_potential) || 0,
-      budget_potential: parseInt(budget_potential) || 0,
-      decision_maker_access: parseInt(decision_maker_access) || 0,
-      timing_urgency: parseInt(timing_urgency) || 0,
-      digital_gap: parseInt(digital_gap) || 0,
+      industry_fit: rate(industry_fit),
+      business_potential: rate(business_potential),
+      marketing_need: rate(marketing_need),
+      growth_potential: rate(growth_potential),
+      budget_potential: rate(budget_potential),
+      decision_maker_access: rate(decision_maker_access),
+      timing_urgency: rate(timing_urgency),
+      digital_gap: rate(digital_gap),
       total_score: totalScore,
       priority: computedPriority,
       scored_by: req.user.id,

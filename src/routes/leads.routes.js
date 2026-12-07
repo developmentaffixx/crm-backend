@@ -1,7 +1,8 @@
 const express = require('express');
 const router  = express.Router();
 const { body, param } = require('express-validator');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, requireAdmin } = require('../middleware/auth');
+const { requireLeadAccess } = require('../helpers/leadAccess');
 const leadsController = require('../controllers/leads.controller');
 const leadSummaryController = require('../controllers/leadSummary.controller');
 const leadSwotController = require('../controllers/leadSwot.controller');
@@ -22,6 +23,9 @@ router.get('/queues', leadsController.queues);
 
 // GET  /api/leads/hourly — leads created per hour, per person (coordinator / admin; must be before /:id)
 router.get('/hourly', leadsController.hourly);
+
+// GET  /api/leads/recent — newest leads, admin only (must be before /:id)
+router.get('/recent', leadsController.recent);
 
 // GET  /api/leads/assignable-users — people a lead can be assigned to (must be before /:id)
 router.get('/assignable-users', leadsController.assignableUsers);
@@ -49,10 +53,10 @@ router.post(
 );
 
 // GET  /api/leads/sync-google-sheet/info — get Google service account email for sharing
-router.get('/sync-google-sheet/info', googleSheetSyncController.getSyncInfo);
+router.get('/sync-google-sheet/info', requireAdmin, googleSheetSyncController.getSyncInfo);
 
 // POST /api/leads/sync-google-sheet — import leads from Google Sheet (must be before /:id)
-router.post('/sync-google-sheet', googleSheetSyncController.syncFromGoogleSheet);
+router.post('/sync-google-sheet', requireAdmin, googleSheetSyncController.syncFromGoogleSheet);
 
 // GET  /api/leads/:id      — get single lead detail
 router.get('/:id', param('id').isInt(), leadsController.getOne);
@@ -79,7 +83,7 @@ router.post('/:id/convert', param('id').isInt(), leadsController.convert);
 router.get('/follow-ups/custom-options', leadsController.getFollowUpCustomOptions);
 
 // GET  /api/leads/:id/follow-ups   — list follow-ups
-router.get('/:id/follow-ups', param('id').isInt(), leadsController.getFollowUps);
+router.get('/:id/follow-ups', param('id').isInt(), requireLeadAccess, leadsController.getFollowUps);
 
 // POST /api/leads/:id/follow-ups   — add follow-up
 router.post(
@@ -88,18 +92,18 @@ router.post(
     param('id').isInt(),
     body('note').notEmpty().withMessage('Note is required'),
   ],
-  leadsController.addFollowUp
+  requireLeadAccess, leadsController.addFollowUp
 );
 
 // PUT  /api/leads/:id/follow-ups/:followUpId — update follow-up
 router.put(
   '/:id/follow-ups/:followUpId',
   [param('id').isInt(), param('followUpId').isInt()],
-  leadsController.updateFollowUp
+  requireLeadAccess, leadsController.updateFollowUp
 );
 
 // POST /api/leads/:id/summary — generate AI summary + next action
-router.post('/:id/summary', param('id').isInt(), leadSummaryController.generateSummary);
+router.post('/:id/summary', param('id').isInt(), requireLeadAccess, leadSummaryController.generateSummary);
 
 // PUT  /api/leads/:id/high-potential — star / un-star a lead
 router.put('/:id/high-potential', param('id').isInt(), leadsController.setHighPotential);
@@ -114,13 +118,13 @@ router.delete('/:id/research-points/:pointId', [param('id').isInt(), param('poin
 
 // ── SWOT Notes (single paragraph) — must be before /:id/swot/:pointId ─────────
 // GET  /api/leads/:id/swot/notes — get notes paragraph
-router.get('/:id/swot/notes', param('id').isInt(), leadSwotNotesController.getNotes);
+router.get('/:id/swot/notes', param('id').isInt(), requireLeadAccess, leadSwotNotesController.getNotes);
 
 // PUT  /api/leads/:id/swot/notes — save/update notes paragraph
-router.put('/:id/swot/notes', [param('id').isInt()], leadSwotNotesController.saveNotes);
+router.put('/:id/swot/notes', [param('id').isInt()], requireLeadAccess, leadSwotNotesController.saveNotes);
 
 // GET  /api/leads/:id/swot — get all SWOT points
-router.get('/:id/swot', param('id').isInt(), leadSwotController.getSwot);
+router.get('/:id/swot', param('id').isInt(), requireLeadAccess, leadSwotController.getSwot);
 
 // POST /api/leads/:id/swot — add a SWOT point
 router.post(
@@ -130,37 +134,37 @@ router.post(
     body('category').isIn(['strength', 'weakness', 'opportunity']).withMessage('Invalid category'),
     body('point').notEmpty().withMessage('Point is required'),
   ],
-  leadSwotController.addSwotPoint
+  requireLeadAccess, leadSwotController.addSwotPoint
 );
 
 // PUT  /api/leads/:id/swot/:pointId — update a SWOT point
 router.put(
   '/:id/swot/:pointId',
   [param('id').isInt(), param('pointId').isInt(), body('point').notEmpty()],
-  leadSwotController.updateSwotPoint
+  requireLeadAccess, leadSwotController.updateSwotPoint
 );
 
 // DELETE /api/leads/:id/swot/:pointId — delete a SWOT point
 router.delete(
   '/:id/swot/:pointId',
   [param('id').isInt(), param('pointId').isInt()],
-  leadSwotController.deleteSwotPoint
+  requireLeadAccess, leadSwotController.deleteSwotPoint
 );
 
 // ── Lead Qualification Checklist ───────────────────────────────────────────────
 
 // GET  /api/leads/:id/qualification — get qualification checklist
-router.get('/:id/qualification', param('id').isInt(), leadQualificationController.getQualification);
+router.get('/:id/qualification', param('id').isInt(), requireLeadAccess, leadQualificationController.getQualification);
 
 // PUT  /api/leads/:id/qualification — save/update qualification checklist
-router.put('/:id/qualification', [param('id').isInt()], leadQualificationController.saveQualification);
+router.put('/:id/qualification', [param('id').isInt()], requireLeadAccess, leadQualificationController.saveQualification);
 
 // ── Lead Qualification Score (New scoring system) ──────────────────────────────
 
 // GET  /api/leads/:id/qualification-score — get qualification score
-router.get('/:id/qualification-score', param('id').isInt(), leadQualificationScoreController.getScore);
+router.get('/:id/qualification-score', param('id').isInt(), requireLeadAccess, leadQualificationScoreController.getScore);
 
 // PUT  /api/leads/:id/qualification-score — save/update qualification score
-router.put('/:id/qualification-score', [param('id').isInt()], leadQualificationScoreController.saveScore);
+router.put('/:id/qualification-score', [param('id').isInt()], requireLeadAccess, leadQualificationScoreController.saveScore);
 
 module.exports = router;

@@ -14,6 +14,7 @@
  */
 const db = require('../config/db');
 const A = require('./leadAccess');
+const { emitEvent } = require('../config/socket');
 const sheetSync = require('../controllers/googleSheetSync.controller');
 
 const SERVICE_OPTIONS = [
@@ -172,6 +173,8 @@ async function importRow(link, row, layout, industries) {
 
   const research = layout.research.map((idx) => cell(row, idx));
   await saveResearchPoints(id, link.user_id, research);
+  // Same event as a lead typed in the CRM, so open dashboards refresh at once
+  emitEvent('leads:created', { id, lead_id: leadId, source: 'Google Sheet' });
   return { ok: true, lead_id: leadId, research_count: await researchCount(id) };
 }
 

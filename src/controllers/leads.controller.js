@@ -1,6 +1,7 @@
 const { validationResult } = require('express-validator');
 const db = require('../config/db');
 const A = require('../helpers/leadAccess');
+const { generateLeadId, markLeadWon } = require('../helpers/leadIds');
 
 /**
  * GET /api/leads/dropdown
@@ -8,14 +9,24 @@ const A = require('../helpers/leadAccess');
  */
 exports.dropdown = async (req, res) => {
   try {
-    const where = "deleted = 0 AND status NOT IN ('Won', 'Converted')";
+    let where = "l.deleted = 0 AND l.status NOT IN ('Won', 'Converted')";
+    const params = [];
     // ?minimal=1 returns names only (no phone / email / address) for pickers that
-    // do not need contact details, e.g. the Sales Meetings lead picker.
-    const columns = req.query.minimal === '1'
-      ? 'id, name, business_name'
-      : 'id, name, business_name, email, phone, address, city, state';
+    // do not need contact details, e.g. the Sales Meetings lead picker. Any booker can
+    // pick any lead there, so it is not limited to the user's own leads.
+    const minimal = req.query.minimal === '1';
+    const columns = minimal
+      ? 'l.id, l.name, l.business_name'
+      : 'l.id, l.name, l.business_name, l.email, l.phone, l.address, l.city, l.state';
+    // Contact details are only returned for leads the user may see (same rule as the leads list)
+    if (!minimal) {
+      const scope = await A.leadScope(req.user);
+      where += scope.sql;
+      params.push(...scope.params);
+    }
     const [rows] = await db.query(
-      `SELECT ${columns} FROM leads WHERE ${where} ORDER BY COALESCE(NULLIF(business_name, ''), name) ASC`
+      `SELECT ${columns} FROM leads l WHERE ${where} ORDER BY COALESCE(NULLIF(l.business_name, ''), l.name) ASC`,
+      params
     );
 
     return res.json({ leads: rows });
@@ -25,39 +36,7 @@ exports.dropdown = async (req, res) => {
   }
 };
 
-// ─── Helper: Get Financial Year key (Apr–Mar), e.g. "2627" for FY 2026-27 ────
-function getFinancialYearKey(date) {
-  const month = date.getMonth() + 1; // 1–12
-  const year = date.getFullYear();
-  const fyStart = month >= 4 ? year : year - 1;
-  const fyEnd = fyStart + 1;
-  return `${String(fyStart).slice(-2)}${String(fyEnd).slice(-2)}`; // e.g. "2627"
-}
 
-// ─── Helper: Generate Lead ID (LD-YYMMDD-###) — Race-condition safe ──────────
-async function generateLeadId(connection, customDate) {
-  const now = customDate ? new Date(customDate) : new Date();
-  const yy = String(now.getFullYear()).slice(-2);
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  const fyKey = getFinancialYearKey(now); // e.g. "2627" for FY Apr 2026–Mar 2027
-  const prefix = `LD-${yy}${mm}${dd}`;
-
-  // Atomic increment using INSERT ... ON DUPLICATE KEY UPDATE
-  const conn = connection || db;
-  await conn.query(
-    `INSERT INTO lead_id_sequence (ym_key, last_seq) VALUES (?, 1)
-     ON DUPLICATE KEY UPDATE last_seq = last_seq + 1`,
-    [fyKey]
-  );
-
-  const [rows] = await conn.query(
-    'SELECT last_seq FROM lead_id_sequence WHERE ym_key = ?',
-    [fyKey]
-  );
-  const seq = String(rows[0].last_seq).padStart(3, '0');
-  return `${prefix}-${seq}`;
-}
 
 /**
  * GET /api/leads
@@ -277,6 +256,34 @@ exports.hourly = async (req, res) => {
 };
 
 /**
+ * GET /api/leads/recent?limit=15
+ * The newest leads (typed in the CRM or imported from a Google Sheet). Admin only.
+ */
+exports.recent = async (req, res) => {
+  try {
+    if (!req.user.is_admin) return res.status(403).json({ message: 'Admin only' });
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 15, 1), 50);
+    const [rows] = await db.query(
+      `SELECT l.id, l.lead_id, l.name, l.business_name, l.phone, l.source, l.created_at,
+              CONCAT(u.first_name, ' ', u.last_name) AS created_by_name
+         FROM leads l LEFT JOIN users u ON u.id = l.created_by
+        WHERE l.deleted = 0
+        ORDER BY l.created_at DESC, l.id DESC
+        LIMIT ?`,
+      [limit]
+    );
+    const [[{ today }]] = await db.query(
+      'SELECT COUNT(*) AS today FROM leads WHERE deleted = 0 AND DATE(created_at) = ?',
+      [A.todayIST()]
+    );
+    return res.json({ today: Number(today) || 0, leads: rows });
+  } catch (err) {
+    console.error('Leads recent error:', err);
+    return res.status(500).json({ message: err.message || 'Server error' });
+  }
+};
+
+/**
  * GET /api/leads/:id
  */
 exports.getOne = async (req, res) => {
@@ -491,7 +498,7 @@ exports.update = async (req, res) => {
     const lead = rows[0];
     // Fix 3: Allow admin, creator, or assigned person to edit
     // Using == (loose) to handle int vs string type mismatch from JWT token
-    if (!req.user.is_admin && lead.created_by != req.user.id && lead.assigned_to != req.user.id) {
+    if (!req.user.is_admin && Number(lead.created_by) !== Number(req.user.id) && Number(lead.assigned_to) !== Number(req.user.id)) {
       return res.status(403).json({ message: 'Only the creator, assigned person, or admin can edit this lead' });
     }
 
@@ -565,6 +572,11 @@ exports.update = async (req, res) => {
       await db.query(`UPDATE leads SET ${setClauses} WHERE id = ?`, values);
     }
 
+    // The edit form can also set Won: give the lead its client code and conversion date
+    if ((updates.lead_stage === 'Won' || updates.status === 'Won') && !lead.client_code) {
+      await markLeadWon(req.params.id);
+    }
+
     // Update social links (replace all)
     if (req.body.social_links !== undefined) {
       await db.query('DELETE FROM lead_social_links WHERE lead_id = ?', [req.params.id]);
@@ -603,7 +615,7 @@ exports.updateStatus = async (req, res) => {
     if (rows.length === 0) return res.status(404).json({ message: 'Lead not found' });
 
     const lead = rows[0];
-    if (!req.user.is_admin && lead.created_by !== req.user.id && lead.assigned_to !== req.user.id) {
+    if (!req.user.is_admin && Number(lead.created_by) !== Number(req.user.id) && Number(lead.assigned_to) !== Number(req.user.id)) {
       return res.status(403).json({ message: 'Access denied' });
     }
 
@@ -623,10 +635,9 @@ exports.updateStatus = async (req, res) => {
     const temperature = stageTemperature[status] || 'cold';
     const lead_score = stageScore[status] || 1;
 
-    // If stage is being set to 'Won', generate client_code (same as convert endpoint)
-    if (status === 'Won' && !lead.client_code) {
-      const client_code = await generateClientCode();
-      await db.query('UPDATE leads SET lead_stage = ?, status = ?, temperature = ?, lead_score = ?, client_code = ?, converted_at = NOW() WHERE id = ?', [status, status, temperature, lead_score, client_code, req.params.id]);
+    // Won always goes through markLeadWon (client code + conversion date), same as every other path
+    if (status === 'Won') {
+      await markLeadWon(req.params.id);
     } else {
       await db.query('UPDATE leads SET lead_stage = ?, status = ?, temperature = ?, lead_score = ? WHERE id = ?', [status, status, temperature, lead_score, req.params.id]);
     }
@@ -664,7 +675,7 @@ exports.remove = async (req, res) => {
     if (rows.length === 0) return res.status(404).json({ message: 'Lead not found' });
 
     const lead = rows[0];
-    if (!req.user.is_admin && lead.created_by !== req.user.id) {
+    if (!req.user.is_admin && Number(lead.created_by) !== Number(req.user.id)) {
       return res.status(403).json({ message: 'Only the creator or admin can delete this lead' });
     }
 
@@ -826,6 +837,11 @@ exports.addFollowUp = async (req, res) => {
       await db.query(`UPDATE leads SET ${setClauses} WHERE id = ?`, values);
     }
 
+    // A follow-up that wins the lead (outcome "Converted" or a manual stage) gets a client code too
+    if (leadUpdates.lead_stage === 'Won' && !rows[0].client_code) {
+      await markLeadWon(req.params.id);
+    }
+
     const [followUp] = await db.query(
       `SELECT f.*, CONCAT(u.first_name, ' ', u.last_name) AS created_by_name
        FROM lead_follow_ups f
@@ -854,7 +870,7 @@ exports.updateFollowUp = async (req, res) => {
     const followUp = rows[0];
 
     // Only the creator or admin can edit
-    if (!req.user.is_admin && followUp.created_by !== req.user.id) {
+    if (!req.user.is_admin && Number(followUp.created_by) !== Number(req.user.id)) {
       return res.status(403).json({ message: 'Only the creator or admin can edit this follow-up' });
     }
 
@@ -962,15 +978,6 @@ exports.getFollowUpReminders = async (req, res) => {
   }
 };
 
-// ─── Helper: Generate Client Code (AFXCL###) ─────────────────────────────────
-async function generateClientCode() {
-  const [rows] = await db.query(
-    `SELECT MAX(CAST(SUBSTRING(client_code, 6) AS UNSIGNED)) AS max_seq FROM leads WHERE client_code IS NOT NULL AND client_code LIKE 'AFXCL%'`
-  );
-  const seq = String((rows[0]?.max_seq || 0) + 1).padStart(3, '0');
-  return `AFXCL${seq}`;
-}
-
 /**
  * GET /api/leads/follow-ups/custom-options
  * Returns distinct custom types and outcomes used across all follow-ups
@@ -1015,16 +1022,13 @@ exports.convert = async (req, res) => {
       return res.status(400).json({ message: 'Lead is already converted to client' });
     }
 
-    // Generate client code
-    const client_code = await generateClientCode();
-
     // Record status change
     await db.query(
       'INSERT INTO lead_status_history (lead_id, old_status, new_status, changed_by) VALUES (?, ?, ?, ?)',
       [req.params.id, lead.lead_stage || lead.status, 'Won', req.user.id]
     );
 
-    await db.query("UPDATE leads SET status = 'Won', lead_stage = 'Won', lead_score = 5, temperature = 'hot', client_code = ?, converted_at = NOW() WHERE id = ?", [client_code, req.params.id]);
+    await markLeadWon(req.params.id);
 
     const [updated] = await db.query('SELECT * FROM leads WHERE id = ?', [req.params.id]);
     res.emitSocket('leads:updated', updated[0]);
