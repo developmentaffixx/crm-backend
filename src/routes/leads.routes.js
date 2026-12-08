@@ -1,7 +1,7 @@
 const express = require('express');
 const router  = express.Router();
 const { body, param } = require('express-validator');
-const { authenticate, requireAdmin } = require('../middleware/auth');
+const { authenticate, getUserModulePermission } = require('../middleware/auth');
 const { requireLeadAccess } = require('../helpers/leadAccess');
 const leadsController = require('../controllers/leads.controller');
 const leadSummaryController = require('../controllers/leadSummary.controller');
@@ -11,6 +11,19 @@ const leadResearchController = require('../controllers/leadResearch.controller')
 const leadQualificationController = require('../controllers/leadQualification.controller');
 const leadQualificationScoreController = require('../controllers/leadQualificationScore.controller');
 const googleSheetSyncController = require('../controllers/googleSheetSync.controller');
+
+// Admins and anyone who can create leads (same rule as the New Lead / More buttons on the Leads page)
+async function requireLeadCreate(req, res, next) {
+  try {
+    if (req.user.is_admin) return next();
+    const perms = await getUserModulePermission(req.user.id, 'revenue');
+    if (Number(perms.can_create) >= 1) return next();
+    return res.status(403).json({ message: 'You do not have permission to create leads' });
+  } catch (err) {
+    console.error('requireLeadCreate error:', err);
+    return res.status(500).json({ message: 'Server error' });
+  }
+}
 
 // All lead routes require authentication
 router.use(authenticate);
@@ -53,10 +66,10 @@ router.post(
 );
 
 // GET  /api/leads/sync-google-sheet/info — get Google service account email for sharing
-router.get('/sync-google-sheet/info', requireAdmin, googleSheetSyncController.getSyncInfo);
+router.get('/sync-google-sheet/info', requireLeadCreate, googleSheetSyncController.getSyncInfo);
 
 // POST /api/leads/sync-google-sheet — import leads from Google Sheet (must be before /:id)
-router.post('/sync-google-sheet', requireAdmin, googleSheetSyncController.syncFromGoogleSheet);
+router.post('/sync-google-sheet', requireLeadCreate, googleSheetSyncController.syncFromGoogleSheet);
 
 // GET  /api/leads/:id      — get single lead detail
 router.get('/:id', param('id').isInt(), leadsController.getOne);
