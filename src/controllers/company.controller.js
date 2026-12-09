@@ -23,6 +23,7 @@ exports.updateCompanySettings = async (req, res) => {
       'company_name', 'tagline', 'email', 'phone', 'website',
       'address_line1', 'address_line2', 'city', 'state', 'zip_code', 'country',
       'gst_number', 'tax_id', 'registration_no',
+      'existing_clients_count', 'previous_clients_count',
       'timezone', 'date_format', 'currency', 'currency_symbol', 'financial_year_start',
       'social_linkedin', 'social_instagram', 'social_twitter', 'social_facebook',
       'bank_account_name', 'bank_name', 'bank_branch', 'bank_account_no', 'bank_ifsc', 'bank_swift', 'bank_account_type',

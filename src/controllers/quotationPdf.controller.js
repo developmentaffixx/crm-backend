@@ -112,6 +112,33 @@ exports.generatePdf = async (req, res) => {
 
     // ─── Render Content ───────────────────────────────────────────────────────
 
+    // Quotation No. / Issue Date (left) and company GSTIN (right) at the very top
+    {
+      const issueSrc = quotation.created_at ? new Date(quotation.created_at) : new Date();
+      const issueDate = issueSrc.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }).replace(/\//g, '-');
+      const gstin = (company.gst_number || company.gstin || '').trim();
+      const topY = doc.y;
+
+      doc.fontSize(10).font(FONT_BOLD).text('Quotation No: ', LEFT_MARGIN, topY, { continued: true, width: CONTENT_WIDTH / 2 });
+      doc.font(FONT_REGULAR).text(quotation.quotation_number || '-');
+      resetX();
+      doc.fontSize(10).font(FONT_BOLD).text('Issue Date: ', LEFT_MARGIN, doc.y, { continued: true, width: CONTENT_WIDTH / 2 });
+      doc.font(FONT_REGULAR).text(issueDate);
+      const leftEndY = doc.y;
+
+      let rightEndY = topY;
+      if (gstin) {
+        const rightX = LEFT_MARGIN + CONTENT_WIDTH / 2;
+        const rightW = CONTENT_WIDTH / 2;
+        doc.fontSize(10).font(FONT_BOLD).text(company.company_name || 'AffixxMedia', rightX, topY, { width: rightW, align: 'right' });
+        doc.fontSize(10).font(FONT_BOLD).text(`GSTIN: ${gstin}`, rightX, doc.y, { width: rightW, align: 'right' });
+        rightEndY = doc.y;
+      }
+      doc.y = Math.max(leftEndY, rightEndY);
+      doc.moveDown(0.8);
+      resetX();
+    }
+
     // Title (centered)
     doc.fontSize(18).font(FONT_BOLD).text(`${quotation.service_title} - Quotation`, LEFT_MARGIN, doc.y, {
       width: CONTENT_WIDTH, align: 'center'
@@ -155,6 +182,25 @@ exports.generatePdf = async (req, res) => {
       doc.moveDown(0.5);
     }
 
+    // Client counts (common across all service quotations; Management-approved values from Settings)
+    {
+      const existingCount = String(company.existing_clients_count || '').trim();
+      const previousCount = String(company.previous_clients_count || '').trim();
+      if (existingCount || previousCount) {
+        resetX();
+        const parts = [];
+        if (existingCount) parts.push(['Existing Clients: ', existingCount]);
+        if (previousCount) parts.push(['Previously Served Clients: ', previousCount]);
+        parts.forEach(([label, value], i) => {
+          const last = i === parts.length - 1;
+          if (i === 0) doc.fontSize(10).font(FONT_BOLD).text(label, LEFT_MARGIN, doc.y, { continued: true });
+          else doc.font(FONT_BOLD).text(label, { continued: true });
+          doc.font(FONT_REGULAR).text(value + (last ? '' : '     '), { continued: !last });
+        });
+        doc.moveDown(0.7);
+      }
+    }
+
     // Description
     if (quotation.description) {
       resetX();
@@ -192,7 +238,7 @@ exports.generatePdf = async (req, res) => {
     if (processSections.length > 0) {
       checkNewPage(40);
       resetX();
-      const processTitle = quotation.service_type === 'seo' ? 'The Affixx SEO Growth Roadmap' : 'Our Process';
+      const processTitle = quotation.service_type === 'seo' ? 'Our Process – What We Do' : 'Our Process';
       doc.fontSize(14).font(FONT_BOLD).text(processTitle, LEFT_MARGIN, doc.y, { width: CONTENT_WIDTH });
       doc.moveDown(0.5);
 

@@ -7,12 +7,16 @@ async function generateQuotationNumber() {
   const now = new Date();
   const yymm = `${String(now.getFullYear()).slice(-2)}${String(now.getMonth() + 1).padStart(2, '0')}`;
 
-  const [count] = await db.query(
-    `SELECT COUNT(*) AS cnt FROM quotations WHERE YEAR(created_at) = ? AND MONTH(created_at) = ?`,
-    [now.getFullYear(), now.getMonth() + 1]
+  // Use the highest existing sequence for the month (including soft-deleted rows)
+  // so a number is never reused after a deletion.
+  const prefix = `QTN-${yymm}-`;
+  const [rows] = await db.query(
+    `SELECT MAX(CAST(SUBSTRING(quotation_number, ?) AS UNSIGNED)) AS max_seq
+     FROM quotations WHERE quotation_number LIKE ?`,
+    [prefix.length + 1, `${prefix}%`]
   );
-  const seq = String((count[0]?.cnt || 0) + 1).padStart(3, '0');
-  return `QTN-${yymm}-${seq}`;
+  const seq = String((rows[0]?.max_seq || 0) + 1).padStart(3, '0');
+  return `${prefix}${seq}`;
 }
 
 // ─── GET /api/quotations ──────────────────────────────────────────────────────
