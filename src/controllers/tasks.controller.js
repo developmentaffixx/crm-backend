@@ -924,6 +924,14 @@ exports.update = async (req, res) => {
       }
     }
 
+    // Cannot set status to done while someone is punched in on this task
+    if (updates.status === 'done' && task.status !== 'done') {
+      const [punchedIn] = await db.query('SELECT 1 FROM task_active_timers WHERE task_id = ? LIMIT 1', [task.id]);
+      if (punchedIn.length > 0) {
+        return res.status(400).json({ message: 'Cannot mark as done while punched in. Stop the timer first.' });
+      }
+    }
+
     // Log field changes
     for (const [field, newVal] of Object.entries(updates)) {
       const oldVal = task[field];
@@ -1027,6 +1035,18 @@ exports.markDone = async (req, res) => {
 
     if (task.is_active !== 1) {
       return res.status(400).json({ message: 'Task must be active (is_active=1) to mark as done' });
+    }
+
+    // Cannot mark done while anyone is punched in (timer running) on this task
+    const [punchedIn] = await db.query(
+      `SELECT CONCAT(u.first_name, ' ', u.last_name) AS user_name
+       FROM task_active_timers tat JOIN users u ON u.id = tat.user_id
+       WHERE tat.task_id = ?`,
+      [task.id]
+    );
+    if (punchedIn.length > 0) {
+      const who = punchedIn.map(p => p.user_name).join(', ');
+      return res.status(400).json({ message: `Cannot mark as done while punched in (${who}). Stop the timer first.` });
     }
 
     // A Head marking their own task done needs Admin/CEO approval.

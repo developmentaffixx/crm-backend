@@ -836,6 +836,14 @@ exports.update = async (req, res) => {
       }
     }
 
+    // Cannot resolve/close/mark done while someone is punched in on this ticket
+    if (['pending_done', 'resolved', 'closed'].includes(updates.status) && updates.status !== ticket.status) {
+      const [punchedIn] = await db.query('SELECT 1 FROM ticket_active_timers WHERE ticket_id = ? LIMIT 1', [ticket.id]);
+      if (punchedIn.length > 0) {
+        return res.status(400).json({ message: 'Cannot mark as done while punched in. Stop the timer first.' });
+      }
+    }
+
     // Track status change
     if (updates.status && updates.status !== ticket.status) {
       await db.query(
@@ -1351,6 +1359,18 @@ exports.markDone = async (req, res) => {
     // Must be in a workable state
     if (!['open', 'in_progress', 'hold'].includes(ticket.status)) {
       return res.status(400).json({ message: 'Ticket must be open, in progress, or on hold to mark as done' });
+    }
+
+    // Cannot mark done while anyone is punched in (timer running) on this ticket
+    const [punchedIn] = await db.query(
+      `SELECT CONCAT(u.first_name, ' ', u.last_name) AS user_name
+       FROM ticket_active_timers tat JOIN users u ON u.id = tat.user_id
+       WHERE tat.ticket_id = ?`,
+      [ticket.id]
+    );
+    if (punchedIn.length > 0) {
+      const who = punchedIn.map(p => p.user_name).join(', ');
+      return res.status(400).json({ message: `Cannot mark as done while punched in (${who}). Stop the timer first.` });
     }
 
     // Reason is required when marking a ticket as done
