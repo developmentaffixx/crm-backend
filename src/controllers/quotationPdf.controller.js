@@ -112,40 +112,14 @@ exports.generatePdf = async (req, res) => {
 
     // ─── Render Content ───────────────────────────────────────────────────────
 
-    // Quotation No. / Issue Date (left) and company GSTIN (right) at the very top
-    {
-      const issueSrc = quotation.created_at ? new Date(quotation.created_at) : new Date();
-      const issueDate = issueSrc.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }).replace(/\//g, '-');
-      const gstin = (company.gst_number || company.gstin || '').trim();
-      const topY = doc.y;
-
-      doc.fontSize(10).font(FONT_BOLD).text('Quotation No: ', LEFT_MARGIN, topY, { continued: true, width: CONTENT_WIDTH / 2 });
-      doc.font(FONT_REGULAR).text(quotation.quotation_number || '-');
-      resetX();
-      doc.fontSize(10).font(FONT_BOLD).text('Issue Date: ', LEFT_MARGIN, doc.y, { continued: true, width: CONTENT_WIDTH / 2 });
-      doc.font(FONT_REGULAR).text(issueDate);
-      const leftEndY = doc.y;
-
-      let rightEndY = topY;
-      if (gstin) {
-        const rightX = LEFT_MARGIN + CONTENT_WIDTH / 2;
-        const rightW = CONTENT_WIDTH / 2;
-        doc.fontSize(10).font(FONT_BOLD).text(company.company_name || 'AffixxMedia', rightX, topY, { width: rightW, align: 'right' });
-        doc.fontSize(10).font(FONT_BOLD).text(`GSTIN: ${gstin}`, rightX, doc.y, { width: rightW, align: 'right' });
-        rightEndY = doc.y;
-      }
-      doc.y = Math.max(leftEndY, rightEndY);
-      doc.moveDown(0.8);
-      resetX();
-    }
-
     // Title (centered)
     doc.fontSize(18).font(FONT_BOLD).text(`${quotation.service_title} - Quotation`, LEFT_MARGIN, doc.y, {
       width: CONTENT_WIDTH, align: 'center'
     });
     doc.moveDown(0.5);
 
-    // Client Details (left-aligned)
+    // Client Details (left-aligned) with Quotation No / Issue Date on the right
+    const detailsTopY = doc.y;
     if (quotation.client_name || quotation.brand_name || quotation.client_phone) {
       resetX();
       if (quotation.client_name) {
@@ -171,6 +145,18 @@ exports.generatePdf = async (req, res) => {
         doc.font(FONT_REGULAR).text(formattedDate);
       }
       doc.moveDown(0.7);
+    }
+
+    {
+      const afterDetailsY = doc.y;
+      const issueSrc = quotation.created_at ? new Date(quotation.created_at) : new Date();
+      const issueDate = issueSrc.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }).replace(/\//g, '-');
+      const rightX = LEFT_MARGIN + CONTENT_WIDTH / 2;
+      const rightW = CONTENT_WIDTH / 2;
+      doc.fontSize(10).font(FONT_BOLD).text(`Quotation No: ${quotation.quotation_number || '-'}`, rightX, detailsTopY, { width: rightW, align: 'right' });
+      doc.fontSize(10).font(FONT_BOLD).text(`Issue Date: ${issueDate}`, rightX, doc.y, { width: rightW, align: 'right' });
+      doc.y = Math.max(afterDetailsY, doc.y);
+      resetX();
     }
 
     // Tagline
