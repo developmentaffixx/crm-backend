@@ -208,7 +208,7 @@ exports.generatePdf = async (req, res) => {
           doc.moveDown(0.3);
         } else {
           doc.fontSize(9).font(FONT_REGULAR).text(line.trim(), LEFT_MARGIN, doc.y, {
-            width: CONTENT_WIDTH, align: 'left', lineGap: 3
+            width: CONTENT_WIDTH, align: 'justify', lineGap: 3
           });
           doc.moveDown(0.2);
         }
@@ -261,7 +261,7 @@ exports.generatePdf = async (req, res) => {
           doc.fontSize(9).font(FONT_BOLD).text('Goal', LEFT_MARGIN, doc.y, { width: CONTENT_WIDTH });
           doc.moveDown(0.1);
           resetX();
-          doc.fontSize(9).font(FONT_REGULAR).text(sec.goal, LEFT_MARGIN, doc.y, { width: CONTENT_WIDTH, lineGap: 1 });
+          doc.fontSize(9).font(FONT_REGULAR).text(sec.goal, LEFT_MARGIN, doc.y, { width: CONTENT_WIDTH, lineGap: 1, align: 'justify' });
         }
 
         // Milestones (for SEO)
@@ -347,7 +347,7 @@ exports.generatePdf = async (req, res) => {
         doc.moveDown(0.4);
         checkNewPage(14);
         resetX();
-        doc.fontSize(9).font(FONT_REGULAR).text(labelParts[i], LEFT_MARGIN, doc.y, { width: CONTENT_WIDTH, lineGap: 3 });
+        doc.fontSize(9).font(FONT_REGULAR).text(labelParts[i], LEFT_MARGIN, doc.y, { width: CONTENT_WIDTH, lineGap: 3, align: 'justify' });
       }
     }
     doc.moveDown(0.7);
@@ -363,7 +363,7 @@ exports.generatePdf = async (req, res) => {
         checkNewPage(18);
         resetX();
         doc.fontSize(9).font(FONT_REGULAR).text(`${idx + 1}. ${term}`, LEFT_MARGIN + 10, doc.y, {
-          width: CONTENT_WIDTH - 10, lineGap: 3
+          width: CONTENT_WIDTH - 10, lineGap: 3, align: 'justify'
         });
         doc.moveDown(0.3);
       });
