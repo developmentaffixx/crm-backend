@@ -21,6 +21,9 @@ router.get('/custom-categories', expensesController.getCustomCategories);
 // GET  /api/expenses/vendors — get unique vendors and frequency stats
 router.get('/vendors', expensesController.getVendors);
 
+// POST /api/expenses/export-zip — Excel + all attached files as a ZIP
+router.post('/export-zip', expensesController.exportZip);
+
 // GET  /api/expenses/:id/download — proxy download bill copy
 router.get('/:id/download', param('id').isInt(), expensesController.downloadBill);
 

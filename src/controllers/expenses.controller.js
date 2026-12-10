@@ -268,6 +268,125 @@ exports.getVendors = async (req, res) => {
   }
 };
 
+// ─── POST /api/expenses/export-zip ────────────────────────────────────────────
+// Body: { ids: number[] } — builds a ZIP containing Expenses.xlsx and a files/
+// folder with every attached bill. Excel attachment cells link to files/<name>.
+exports.exportZip = async (req, res) => {
+  try {
+    const XLSX = require('xlsx');
+    const JSZip = require('jszip');
+
+    const ids = Array.isArray(req.body?.ids)
+      ? [...new Set(req.body.ids.map(n => parseInt(n, 10)).filter(Number.isInteger))]
+      : [];
+    if (ids.length === 0) return res.status(400).json({ message: 'No expenses selected' });
+    if (ids.length > 2000) return res.status(400).json({ message: 'Too many expenses (max 2000)' });
+
+    const [found] = await db.query(
+      `SELECT e.*, l.name AS client_name, l.business_name AS client_business,
+              CONCAT(u.first_name, ' ', u.last_name) AS created_by_name
+       FROM expenses e
+       LEFT JOIN leads l ON l.id = e.client_id
+       LEFT JOIN users u ON u.id = e.created_by
+       WHERE e.deleted = 0 AND e.id IN (?)`,
+      [ids]
+    );
+    const byId = new Map(found.map(r => [r.id, r]));
+    const expenses = ids.map(id => byId.get(id)).filter(Boolean); // keep on-screen order
+    if (expenses.length === 0) return res.status(404).json({ message: 'No expenses found' });
+
+    // Download attachments (limited concurrency)
+    const safe = (s) => String(s || '').replace(/[^\w.\- ]+/g, '_').trim().slice(0, 60) || 'bill';
+    const usedNames = new Set();
+    const zip = new JSZip();
+    const fileInfo = new Map(); // expense id -> { name } | { failed: true }
+
+    const withBill = expenses.filter(e => e.bill_copy);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < withBill.length) {
+        const exp = withBill[cursor++];
+        try {
+          const urlPath = new URL(exp.bill_copy).pathname;
+          const ext = (urlPath.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
+          let name = `${safe(exp.expense_id_code || `EXP-${exp.id}`)}_${safe(exp.title)}.${ext}`;
+          let n = 1;
+          while (usedNames.has(name.toLowerCase())) name = name.replace(/(\.\w+)$/, `_${n++}$1`);
+          usedNames.add(name.toLowerCase());
+
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 30000);
+          const r = await fetch(exp.bill_copy, { signal: ctrl.signal });
+          clearTimeout(timer);
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          zip.file(`files/${name}`, Buffer.from(await r.arrayBuffer()));
+          fileInfo.set(exp.id, { name });
+        } catch (e) {
+          console.error(`Export: failed to fetch bill for expense ${exp.id}:`, e.message);
+          fileInfo.set(exp.id, { failed: true });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 5 }, worker));
+
+    // Build the Excel sheet
+    const typeLabel = { client: 'Client', team_member: 'Team Member', company: 'Company' };
+    const fmtDate = (d) => {
+      if (!d) return '';
+      const s = d instanceof Date ? d.toISOString().split('T')[0] : String(d).split('T')[0];
+      const [y, m, day] = s.split('-');
+      return `${day}-${m}-${y}`;
+    };
+    const headers = [
+      'Expense ID', 'Title', 'Date', 'Type', 'Category', 'Vendor', 'Client',
+      'Amount (INR)', 'Payment Mode', 'Transaction ID', 'Bank', 'Remarks',
+      'Created By', 'Attachment',
+    ];
+    const rows = expenses.map(exp => {
+      const info = fileInfo.get(exp.id);
+      let attachment = 'No Attachment';
+      if (exp.bill_copy) attachment = info?.name ? info.name : 'Download failed (see online link)';
+      return [
+        exp.expense_id_code || '', exp.title || '', fmtDate(exp.expense_date),
+        typeLabel[exp.expense_type] || exp.expense_type || '',
+        exp.category === 'Other' && exp.other_category ? exp.other_category : (exp.category || ''),
+        exp.vendor_name || '', exp.client_business || exp.client_name || '',
+        parseFloat(exp.amount || 0), exp.payment_mode || '', exp.transaction_id || '',
+        exp.bank_name || '', exp.remarks || '', exp.created_by_name || '', attachment,
+      ];
+    });
+    const total = expenses.reduce((s, r) => s + parseFloat(r.amount || 0), 0);
+    rows.push([]);
+    rows.push(['', '', '', '', '', '', 'Total', total]);
+
+    const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    const attachCol = headers.length - 1;
+    expenses.forEach((exp, i) => {
+      const info = fileInfo.get(exp.id);
+      if (!exp.bill_copy) return;
+      const addr = XLSX.utils.encode_cell({ r: i + 1, c: attachCol });
+      if (!ws[addr]) return;
+      ws[addr].l = info?.name
+        ? { Target: `files/${info.name}`, Tooltip: 'Open attached file' }
+        : { Target: exp.bill_copy, Tooltip: 'Open online' };
+    });
+    ws['!cols'] = [14, 30, 12, 14, 20, 22, 22, 14, 14, 20, 16, 30, 20, 40].map(wch => ({ wch }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Expenses');
+    zip.file('Expenses.xlsx', XLSX.write(wb, { bookType: 'xlsx', type: 'buffer' }));
+
+    const out = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    const stamp = new Date().toISOString().split('T')[0];
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="Expenses_${stamp}.zip"`);
+    res.setHeader('Content-Length', out.length);
+    return res.end(out);
+  } catch (err) {
+    console.error('Expenses export-zip error:', err);
+    return res.status(500).json({ message: 'Failed to build export' });
+  }
+};
+
 // ─── GET /api/expenses/:id/download — proxy download bill ─────────────────────
 exports.downloadBill = async (req, res) => {
   try {
