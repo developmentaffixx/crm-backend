@@ -232,141 +232,89 @@ exports.remove = async (req, res) => {
 };
 
 // ─── GET /api/capital/summary/totals — For P&L ───────────────────────────────
+// Query: month=YYYY-MM|all, date_from=YYYY-MM-DD, date_to=YYYY-MM-DD
+// The effective period is the intersection of month and date_from/date_to.
+// Opening balance = everything before the period start (0 when there is no start).
 exports.totals = async (req, res) => {
   try {
-    const { month } = req.query; // 'YYYY-MM' or 'all'
-    const isAll = !month || month === 'all';
+    const { month, date_from, date_to } = req.query;
+    const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 
-    let startOfMonth = '';
-    let endOfMonth = '';
-    if (!isAll) {
+    let start = null;
+    let end = null;
+    if (month && month !== 'all' && /^\d{4}-\d{2}$/.test(month)) {
       const [y, m] = month.split('-').map(Number);
       const lastDay = new Date(y, m, 0).getDate();
-      startOfMonth = `${month}-01`;
-      endOfMonth = `${month}-${String(lastDay).padStart(2, '0')}`;
+      start = `${month}-01`;
+      end = `${month}-${String(lastDay).padStart(2, '0')}`;
     }
+    if (isDate(date_from) && (!start || date_from > start)) start = date_from;
+    if (isDate(date_to) && (!end || date_to < end)) end = date_to;
 
-    // Capital
-    const capitalSql = isAll
-      ? `SELECT COALESCE(SUM(amount), 0) AS total_capital FROM capital WHERE deleted = 0`
-      : `SELECT COALESCE(SUM(amount), 0) AS total_capital FROM capital WHERE deleted = 0 AND capital_date >= ? AND capital_date <= ?`;
-    const [capitalRows] = await db.query(capitalSql, isAll ? [] : [startOfMonth, endOfMonth]);
+    const isAll = !start && !end;
+    const emptyRange = start && end && start > end; // e.g. month and dates do not overlap
 
-    // Expenses
-    const expenseSql = isAll
-      ? `SELECT COALESCE(SUM(amount), 0) AS total_expenses FROM expenses WHERE deleted = 0`
-      : `SELECT COALESCE(SUM(amount), 0) AS total_expenses FROM expenses WHERE deleted = 0 AND expense_date >= ? AND expense_date <= ?`;
-    const [expenseRows] = await db.query(expenseSql, isAll ? [] : [startOfMonth, endOfMonth]);
-
-    // Income (from invoice_payments or invoices fallback)
-    let total_income = 0;
-    if (isAll) {
-      const [incomeRows] = await db.query(
-        `SELECT COALESCE(SUM(paid_amount), 0) AS total_income FROM invoices WHERE deleted = 0 AND paid_amount > 0`
+    // Sum a table's amount column within the period, or before the period start.
+    const sumIn = async (table, col, amountCol = 'amount') => {
+      if (emptyRange) return 0;
+      let sql = `SELECT COALESCE(SUM(${amountCol}), 0) AS total FROM ${table} WHERE deleted = 0`;
+      const params = [];
+      if (start) { sql += ` AND ${col} >= ?`; params.push(start); }
+      if (end)   { sql += ` AND ${col} <= ?`; params.push(end); }
+      const [rows] = await db.query(sql, params);
+      return parseFloat(rows[0].total || 0);
+    };
+    const sumBefore = async (table, col, amountCol = 'amount') => {
+      if (!start) return 0;
+      const [rows] = await db.query(
+        `SELECT COALESCE(SUM(${amountCol}), 0) AS total FROM ${table} WHERE deleted = 0 AND ${col} < ?`,
+        [start]
       );
-      total_income = parseFloat(incomeRows[0].total_income || 0);
+      return parseFloat(rows[0].total || 0);
+    };
+    const safe = async (fn) => { try { return await fn(); } catch (_) { return 0; } };
+
+    // Income: all-time uses invoices.paid_amount; a period uses invoice_payments (fallback invoices.bill_date)
+    let total_income;
+    if (isAll) {
+      const [r] = await db.query(`SELECT COALESCE(SUM(paid_amount), 0) AS t FROM invoices WHERE deleted = 0 AND paid_amount > 0`);
+      total_income = parseFloat(r[0].t || 0);
     } else {
-      try {
-        const [incomeRows] = await db.query(
-          `SELECT COALESCE(SUM(amount), 0) AS total_income FROM invoice_payments WHERE deleted = 0 AND payment_date >= ? AND payment_date <= ?`,
-          [startOfMonth, endOfMonth]
-        );
-        total_income = parseFloat(incomeRows[0].total_income || 0);
-      } catch (_) {
-        const [incomeRows] = await db.query(
-          `SELECT COALESCE(SUM(paid_amount), 0) AS total_income FROM invoices WHERE deleted = 0 AND bill_date >= ? AND bill_date <= ?`,
-          [startOfMonth, endOfMonth]
-        );
-        total_income = parseFloat(incomeRows[0].total_income || 0);
-      }
+      try { total_income = await sumIn('invoice_payments', 'payment_date'); }
+      catch (_) { total_income = await sumIn('invoices', 'bill_date', 'paid_amount'); }
+    }
+    let prevIncome = 0;
+    if (start) {
+      try { prevIncome = await sumBefore('invoice_payments', 'payment_date'); }
+      catch (_) { prevIncome = await sumBefore('invoices', 'bill_date', 'paid_amount'); }
     }
 
-    // Withdrawals (informational)
-    const withdrawalSql = isAll
-      ? `SELECT COALESCE(SUM(amount), 0) AS total_withdrawals FROM withdrawals WHERE deleted = 0`
-      : `SELECT COALESCE(SUM(amount), 0) AS total_withdrawals FROM withdrawals WHERE deleted = 0 AND withdrawal_date >= ? AND withdrawal_date <= ?`;
-    const [withdrawalRows] = await db.query(withdrawalSql, isAll ? [] : [startOfMonth, endOfMonth]);
+    const total_capital = await sumIn('capital', 'capital_date');
+    const total_expenses = await sumIn('expenses', 'expense_date');
+    const total_withdrawals = await sumIn('withdrawals', 'withdrawal_date');
+    const total_loans = await safe(() => sumIn('loans', 'loan_date'));
+    const total_other_credits = await safe(() => sumIn('other_credits', 'credit_date'));
+    const total_withdrawal_returns = await safe(() => sumIn('withdrawal_returns', 'return_date'));
 
-    // Loans
-    let total_loans = 0;
-    try {
-      const loanSql = isAll
-        ? `SELECT COALESCE(SUM(amount), 0) AS total_loans FROM loans WHERE deleted = 0`
-        : `SELECT COALESCE(SUM(amount), 0) AS total_loans FROM loans WHERE deleted = 0 AND loan_date >= ? AND loan_date <= ?`;
-      const [loanRows] = await db.query(loanSql, isAll ? [] : [startOfMonth, endOfMonth]);
-      total_loans = parseFloat(loanRows[0].total_loans || 0);
-    } catch (_) {}
-
-    // Other Credits
-    let total_other_credits = 0;
-    try {
-      const credSql = isAll
-        ? `SELECT COALESCE(SUM(amount), 0) AS total_credits FROM other_credits WHERE deleted = 0`
-        : `SELECT COALESCE(SUM(amount), 0) AS total_credits FROM other_credits WHERE deleted = 0 AND credit_date >= ? AND credit_date <= ?`;
-      const [creditRows] = await db.query(credSql, isAll ? [] : [startOfMonth, endOfMonth]);
-      total_other_credits = parseFloat(creditRows[0].total_credits || 0);
-    } catch (_) {}
-
-    // Withdrawal Returns
-    let total_withdrawal_returns = 0;
-    try {
-      const retSql = isAll
-        ? `SELECT COALESCE(SUM(amount), 0) AS total_returns FROM withdrawal_returns WHERE deleted = 0`
-        : `SELECT COALESCE(SUM(amount), 0) AS total_returns FROM withdrawal_returns WHERE deleted = 0 AND return_date >= ? AND return_date <= ?`;
-      const [returnsRows] = await db.query(retSql, isAll ? [] : [startOfMonth, endOfMonth]);
-      total_withdrawal_returns = parseFloat(returnsRows[0].total_returns || 0);
-    } catch (_) {}
-
-    const total_capital = parseFloat(capitalRows[0].total_capital);
-    const total_expenses = parseFloat(expenseRows[0].total_expenses);
-    const total_withdrawals = parseFloat(withdrawalRows[0].total_withdrawals);
-
-    // Total Credit = All Inflows during this period
     const total_credit = total_capital + total_income + total_loans + total_other_credits + total_withdrawal_returns;
-    // Total Debit = All Expenses during this period
     const total_debit = total_expenses;
     const month_net = total_credit - total_debit;
 
     let opening_balance = 0;
-    let closing_balance = 0;
-
-    if (isAll) {
-      opening_balance = 0;
-      closing_balance = total_credit - total_debit;
-    } else {
-      // Opening balance = Cumulative balance before startOfMonth (< startOfMonth)
-      const [prevCap] = await db.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM capital WHERE deleted = 0 AND capital_date < ?`, [startOfMonth]);
-      const [prevExp] = await db.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE deleted = 0 AND expense_date < ?`, [startOfMonth]);
-      let prevIncAmt = 0;
-      try {
-        const [prevInc] = await db.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM invoice_payments WHERE deleted = 0 AND payment_date < ?`, [startOfMonth]);
-        prevIncAmt = parseFloat(prevInc[0].total || 0);
-      } catch (_) {
-        const [prevInc] = await db.query(`SELECT COALESCE(SUM(paid_amount), 0) AS total FROM invoices WHERE deleted = 0 AND bill_date < ?`, [startOfMonth]);
-        prevIncAmt = parseFloat(prevInc[0].total || 0);
-      }
-      let prevLoanAmt = 0;
-      try {
-        const [prevLoan] = await db.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM loans WHERE deleted = 0 AND loan_date < ?`, [startOfMonth]);
-        prevLoanAmt = parseFloat(prevLoan[0].total || 0);
-      } catch (_) {}
-      let prevCredAmt = 0;
-      try {
-        const [prevCred] = await db.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM other_credits WHERE deleted = 0 AND credit_date < ?`, [startOfMonth]);
-        prevCredAmt = parseFloat(prevCred[0].total || 0);
-      } catch (_) {}
-      let prevRetAmt = 0;
-      try {
-        const [prevRet] = await db.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM withdrawal_returns WHERE deleted = 0 AND return_date < ?`, [startOfMonth]);
-        prevRetAmt = parseFloat(prevRet[0].total || 0);
-      } catch (_) {}
-
-      opening_balance = (parseFloat(prevCap[0].total) + prevIncAmt + prevLoanAmt + prevCredAmt + prevRetAmt) - parseFloat(prevExp[0].total);
-      closing_balance = opening_balance + total_credit - total_debit;
+    if (start) {
+      const prevCap = await sumBefore('capital', 'capital_date');
+      const prevExp = await sumBefore('expenses', 'expense_date');
+      const prevLoan = await safe(() => sumBefore('loans', 'loan_date'));
+      const prevCred = await safe(() => sumBefore('other_credits', 'credit_date'));
+      const prevRet = await safe(() => sumBefore('withdrawal_returns', 'return_date'));
+      opening_balance = (prevCap + prevIncome + prevLoan + prevCred + prevRet) - prevExp;
     }
+    const closing_balance = opening_balance + total_credit - total_debit;
 
     return res.json({
       selected_month: month || 'all',
+      period_start: start,
+      period_end: end,
       opening_balance,
       total_credit,
       total_debit,
@@ -386,4 +334,3 @@ exports.totals = async (req, res) => {
     return res.status(500).json({ message: 'Server error' });
   }
 };
-
