@@ -247,6 +247,7 @@ server.listen(PORT, () => {
   require('./src/config/ensureMeetingMomTables')();
   require('./src/config/ensureMeetingRequestsTable')();
   require('./src/config/ensureExtensionColumns')();
+  require('./src/config/ensureOnboardingBColumns')();
   require('./src/config/ensureLeaveCoordinator')();
   require('./src/config/ensureRoleExecutive')();
   require('./src/controllers/projectAllocation.controller').ensureSchema();

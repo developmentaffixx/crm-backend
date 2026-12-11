@@ -334,68 +334,70 @@ exports.saveOnboardingA = async (req, res) => {
  * POST /api/clients/:id/onboarding-b
  * Save or update Onboarding B data
  */
+const ONB_B_FORM_TYPES = ['clothing', 'education', 'hospitality', 'real_estate', 'restaurant', 'personal_branding', 'general'];
+const ONB_B_TEXT_COLS = [
+  'client_code', 'business_name', 'business_tagline', 'business_hours', 'business_category', 'business_address',
+  'business_phone', 'business_whatsapp', 'about_business', 'years_in_business', 'years_in_industry',
+  'current_business_performance', 'daily_sales', 'monthly_sales', 'daily_walkin', 'avg_customer',
+  'key_offers_usps', 'key_offers', 'business_usps', 'advertising_regulations_explain',
+  'social_existing_id', 'social_existing_password', 'social_new_email', 'social_new_phone',
+  'digital_promotion_goals', 'goal_month_1', 'goal_month_2', 'goal_month_3',
+  'previous_digital_marketing_report', 'brand_guidelines', 'brand_guidelines_text', 'logo_file_path',
+  'approval_contact_name', 'approval_contact_designation', 'approval_contact_number', 'approval_contact_time',
+];
+const ONB_B_ENUM_COLS = {
+  mode_of_business: 'online',
+  advertising_regulations: 'no',
+  social_media_credentials: 'existing',
+  previous_digital_marketing: 'no',
+  brand_guidelines_exists: 'no',
+  preferred_contact_mode: 'call',
+  lead_followup_responsibility: 'client',
+};
+const ONB_B_JSON_COLS = ['products_services', 'photos_videos_paths', 'flyers_paths', 'brochures_paths'];
+const ONB_B_BOOL_COLS = ['asset_logo', 'asset_photos_videos', 'asset_flyers', 'asset_brochures'];
+
+// Keep only simple values (text, numbers, lists of text) in extra_data.
+function cleanOnboardingExtra(input) {
+  const out = {};
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
+  for (const [k, v] of Object.entries(input)) {
+    if (!/^[a-z0-9_]{1,60}$/i.test(k)) continue;
+    if (Array.isArray(v)) out[k] = v.filter(x => typeof x === 'string').map(x => x.slice(0, 500)).slice(0, 50);
+    else if (typeof v === 'string') out[k] = v.slice(0, 5000);
+    else if (typeof v === 'number' || typeof v === 'boolean') out[k] = v;
+  }
+  return out;
+}
+
 exports.saveOnboardingB = async (req, res) => {
   try {
     const clientId = req.params.id;
-    const data = req.body;
+    const data = req.body || {};
+    const has = (k) => Object.prototype.hasOwnProperty.call(data, k);
 
-    // Check if record exists
-    const [existing] = await db.query('SELECT id FROM client_onboarding_b WHERE client_id = ?', [clientId]);
+    const [existing] = await db.query('SELECT id, extra_data FROM client_onboarding_b WHERE client_id = ?', [clientId]);
 
-    const fields = {
-      client_code: data.client_code || null,
-      business_name: data.business_name || null,
-      business_tagline: data.business_tagline || null,
-      business_hours: data.business_hours || null,
-      business_category: data.business_category || null,
-      mode_of_business: data.mode_of_business || 'online',
-      business_address: data.business_address || null,
-      business_phone: data.business_phone || null,
-      business_whatsapp: data.business_whatsapp || null,
-      about_business: data.about_business || null,
-      years_in_business: data.years_in_business || null,
-      years_in_industry: data.years_in_industry || null,
-      current_business_performance: data.current_business_performance || null,
-      daily_sales: data.daily_sales || null,
-      monthly_sales: data.monthly_sales || null,
-      daily_walkin: data.daily_walkin || null,
-      avg_customer: data.avg_customer || null,
-      key_offers_usps: data.key_offers_usps || null,
-      key_offers: data.key_offers || null,
-      business_usps: data.business_usps || null,
-      advertising_regulations: data.advertising_regulations || 'no',
-      advertising_regulations_explain: data.advertising_regulations_explain || null,
-      products_services: data.products_services ? JSON.stringify(data.products_services) : null,
-      social_media_credentials: data.social_media_credentials || 'existing',
-      social_existing_id: data.social_existing_id || null,
-      social_existing_password: data.social_existing_password || null,
-      social_new_email: data.social_new_email || null,
-      social_new_phone: data.social_new_phone || null,
-      digital_promotion_goals: data.digital_promotion_goals || null,
-      goal_month_1: data.goal_month_1 || null,
-      goal_month_2: data.goal_month_2 || null,
-      goal_month_3: data.goal_month_3 || null,
-      previous_digital_marketing: data.previous_digital_marketing || 'no',
-      previous_digital_marketing_report: data.previous_digital_marketing_report || null,
-      brand_guidelines: data.brand_guidelines || null,
-      brand_guidelines_exists: data.brand_guidelines_exists || 'no',
-      brand_guidelines_text: data.brand_guidelines_text || null,
-      asset_logo: data.asset_logo ? 1 : 0,
-      asset_photos_videos: data.asset_photos_videos ? 1 : 0,
-      asset_flyers: data.asset_flyers ? 1 : 0,
-      asset_brochures: data.asset_brochures ? 1 : 0,
-      logo_file_path: data.logo_file_path || null,
-      photos_videos_paths: data.photos_videos_paths ? JSON.stringify(data.photos_videos_paths) : null,
-      flyers_paths: data.flyers_paths ? JSON.stringify(data.flyers_paths) : null,
-      brochures_paths: data.brochures_paths ? JSON.stringify(data.brochures_paths) : null,
-      preferred_contact_mode: data.preferred_contact_mode || 'call',
-      approval_contact_name: data.approval_contact_name || null,
-      approval_contact_designation: data.approval_contact_designation || null,
-      approval_contact_number: data.approval_contact_number || null,
-      approval_contact_time: data.approval_contact_time || null,
-      lead_followup_responsibility: data.lead_followup_responsibility || 'client',
-      completed: data.completed ? 1 : 0,
-    };
+    // Only columns present in the request are written, so fields the form no
+    // longer sends keep their stored values.
+    const fields = {};
+    ONB_B_TEXT_COLS.forEach(c => { if (has(c)) fields[c] = data[c] || null; });
+    Object.entries(ONB_B_ENUM_COLS).forEach(([c, def]) => { if (has(c)) fields[c] = data[c] || def; });
+    ONB_B_JSON_COLS.forEach(c => { if (has(c)) fields[c] = data[c] ? JSON.stringify(data[c]) : null; });
+    ONB_B_BOOL_COLS.forEach(c => { if (has(c)) fields[c] = data[c] ? 1 : 0; });
+
+    if (has('form_type')) {
+      fields.form_type = ONB_B_FORM_TYPES.includes(data.form_type) ? data.form_type : null;
+    }
+
+    if (has('extra_data')) {
+      let previous = {};
+      try { previous = existing.length > 0 && existing[0].extra_data ? JSON.parse(existing[0].extra_data) : {}; } catch (e) { previous = {}; }
+      const merged = { ...previous, ...cleanOnboardingExtra(data.extra_data) };
+      fields.extra_data = JSON.stringify(merged);
+    }
+
+    fields.completed = data.completed ? 1 : 0;
 
     if (existing.length > 0) {
       const setClauses = Object.keys(fields).map(k => `${k} = ?`).join(', ');
@@ -419,7 +421,6 @@ exports.saveOnboardingB = async (req, res) => {
     return res.status(500).json({ message: 'Server error' });
   }
 };
-
 // ─────────────────────────────────────────────────────────────────────────────
 // CLIENT NOTES
 // ─────────────────────────────────────────────────────────────────────────────
