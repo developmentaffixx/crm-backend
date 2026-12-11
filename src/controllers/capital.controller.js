@@ -238,6 +238,7 @@ exports.remove = async (req, res) => {
 exports.totals = async (req, res) => {
   try {
     const { month, date_from, date_to } = req.query;
+    const excludeCash = req.query.exclude_cash === '1' || req.query.exclude_cash === 'true';
     const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 
     let start = null;
@@ -255,19 +256,20 @@ exports.totals = async (req, res) => {
     const emptyRange = start && end && start > end; // e.g. month and dates do not overlap
 
     // Sum a table's amount column within the period, or before the period start.
-    const sumIn = async (table, col, amountCol = 'amount') => {
+    const cashSql = (payCol) => (excludeCash && payCol ? ` AND ${payCol} <> 'Cash'` : '');
+    const sumIn = async (table, col, amountCol = 'amount', payCol = 'payment_mode') => {
       if (emptyRange) return 0;
-      let sql = `SELECT COALESCE(SUM(${amountCol}), 0) AS total FROM ${table} WHERE deleted = 0`;
+      let sql = `SELECT COALESCE(SUM(${amountCol}), 0) AS total FROM ${table} WHERE deleted = 0${cashSql(payCol)}`;
       const params = [];
       if (start) { sql += ` AND ${col} >= ?`; params.push(start); }
       if (end)   { sql += ` AND ${col} <= ?`; params.push(end); }
       const [rows] = await db.query(sql, params);
       return parseFloat(rows[0].total || 0);
     };
-    const sumBefore = async (table, col, amountCol = 'amount') => {
+    const sumBefore = async (table, col, amountCol = 'amount', payCol = 'payment_mode') => {
       if (!start) return 0;
       const [rows] = await db.query(
-        `SELECT COALESCE(SUM(${amountCol}), 0) AS total FROM ${table} WHERE deleted = 0 AND ${col} < ?`,
+        `SELECT COALESCE(SUM(${amountCol}), 0) AS total FROM ${table} WHERE deleted = 0${cashSql(payCol)} AND ${col} < ?`,
         [start]
       );
       return parseFloat(rows[0].total || 0);
@@ -276,17 +278,17 @@ exports.totals = async (req, res) => {
 
     // Income: all-time uses invoices.paid_amount; a period uses invoice_payments (fallback invoices.bill_date)
     let total_income;
-    if (isAll) {
+    if (isAll && !excludeCash) {
       const [r] = await db.query(`SELECT COALESCE(SUM(paid_amount), 0) AS t FROM invoices WHERE deleted = 0 AND paid_amount > 0`);
       total_income = parseFloat(r[0].t || 0);
     } else {
-      try { total_income = await sumIn('invoice_payments', 'payment_date'); }
-      catch (_) { total_income = await sumIn('invoices', 'bill_date', 'paid_amount'); }
+      try { total_income = await sumIn('invoice_payments', 'payment_date', 'amount', 'payment_method'); }
+      catch (_) { total_income = await sumIn('invoices', 'bill_date', 'paid_amount', null); }
     }
     let prevIncome = 0;
     if (start) {
-      try { prevIncome = await sumBefore('invoice_payments', 'payment_date'); }
-      catch (_) { prevIncome = await sumBefore('invoices', 'bill_date', 'paid_amount'); }
+      try { prevIncome = await sumBefore('invoice_payments', 'payment_date', 'amount', 'payment_method'); }
+      catch (_) { prevIncome = await sumBefore('invoices', 'bill_date', 'paid_amount', null); }
     }
 
     const total_capital = await sumIn('capital', 'capital_date');
