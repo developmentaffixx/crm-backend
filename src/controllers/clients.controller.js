@@ -1,7 +1,7 @@
 const db = require('../config/db');
 const path = require('path');
 const fs = require('fs');
-const { getUserModulePermission } = require('../middleware/auth');
+const { getUserModulePermission, canApproveProjects } = require('../middleware/auth');
 
 /**
  * GET /api/clients
@@ -373,6 +373,17 @@ function cleanOnboardingExtra(input) {
 exports.saveOnboardingB = async (req, res) => {
   try {
     const clientId = req.params.id;
+    // Who can save Onboarding B:
+    //  - admins
+    //  - users with access to the Clients module (Clients page > Onboarding tab)
+    //  - users with "Approvals" on Accounts (projects module can_approve)
+    if (!req.user.is_admin) {
+      const clientPerms = await getUserModulePermission(req.user.id, 'clients');
+      const hasClientsAccess = (clientPerms.can_view ?? 0) >= 1 || (clientPerms.can_edit ?? 0) >= 1;
+      if (!hasClientsAccess && !(await canApproveProjects(req.user))) {
+        return res.status(403).json({ message: 'You have view-only access to Onboarding B. Approvals permission on Accounts is required to edit.' });
+      }
+    }
     const data = req.body || {};
     const has = (k) => Object.prototype.hasOwnProperty.call(data, k);
 

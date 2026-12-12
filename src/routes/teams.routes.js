@@ -1,12 +1,12 @@
 const express = require('express');
 const router  = express.Router();
 const { body, param } = require('express-validator');
-const { authenticate, requireAdmin } = require('../middleware/auth');
+const { authenticate, requireAdminOrSettingsAccess } = require('../middleware/auth');
 const ctrl = require('../controllers/teams.controller');
 
 // All team-management routes require authentication + admin.
 router.use(authenticate);
-router.use(requireAdmin);
+router.use(requireAdminOrSettingsAccess);
 
 router.get('/',                 ctrl.list);
 router.get('/available-users',  ctrl.availableUsers);

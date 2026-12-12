@@ -1,14 +1,14 @@
 const express = require('express');
 const router  = express.Router();
 const { body, param } = require('express-validator');
-const { authenticate, requireAdmin } = require('../middleware/auth');
+const { authenticate, requireAdminOrSettingsAccess } = require('../middleware/auth');
 const ctrl = require('../controllers/email.controller');
 
 // All email routes require admin
 router.use(authenticate);
-router.use(requireAdmin);
+router.use(requireAdminOrSettingsAccess);
 
-// ─── SMTP Settings ────────────────────────────────────────────────────────────
+// â”€â”€â”€ SMTP Settings â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 router.get('/',                    ctrl.getEmailSettings);
 router.put('/',                    ctrl.updateEmailSettings);
 router.post('/test-connection',    ctrl.testEmailConnection);
@@ -17,7 +17,7 @@ router.post('/send-test',
   ctrl.sendTestEmail
 );
 
-// ─── Templates ────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Templates â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 router.get('/templates',                    ctrl.getTemplates);
 router.get('/templates/:slug',              ctrl.getTemplate);
 router.put('/templates/:slug',              ctrl.updateTemplate);

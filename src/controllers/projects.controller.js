@@ -234,6 +234,19 @@ exports.getOne = async (req, res) => {
         delete onbB[0].lead_client_code;
       }
       project.onboarding_b = onbB[0] || null;
+      // Onboarding A (industry decides the Onboarding B layout) and the
+      // onboarding asset files, so the Accounts page can show the editable form.
+      const [onbA] = await db.query('SELECT * FROM client_onboarding_a WHERE client_id = ?', [project.client_id]);
+      project.onboarding_a = onbA[0] || null;
+      const [lead] = await db.query('SELECT id, name, business_name, phone FROM leads WHERE id = ?', [project.client_id]);
+      project.onboarding_client = lead[0] || null;
+      const [onbFiles] = await db.query(
+        `SELECT * FROM client_files
+         WHERE client_id = ? AND category IN ('logo', 'photos_videos', 'flyers', 'brochures')
+         ORDER BY created_at DESC`,
+        [project.client_id]
+      );
+      project.onboarding_files = onbFiles;
     }
 
     return res.json(project);

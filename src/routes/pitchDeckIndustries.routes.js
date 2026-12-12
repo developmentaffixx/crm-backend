@@ -2,7 +2,7 @@ const express = require('express');
 const router  = express.Router();
 const multer  = require('multer');
 const { param } = require('express-validator');
-const { authenticate, requireAdmin } = require('../middleware/auth');
+const { authenticate, requireAdminOrSettingsAccess } = require('../middleware/auth');
 const controller = require('../controllers/pitchDeckIndustries.controller');
 
 // Multer for image uploads (max 5MB, images only)
@@ -19,22 +19,22 @@ const upload = multer({
 // All routes require authentication
 router.use(authenticate);
 
-// GET  /api/pitch-deck-industries — list all active industries
+// GET  /api/pitch-deck-industries â€” list all active industries
 router.get('/', controller.list);
 
-// GET  /api/pitch-deck-industries/:id — get single industry
+// GET  /api/pitch-deck-industries/:id â€” get single industry
 router.get('/:id', param('id').isInt(), controller.getOne);
 
-// POST /api/pitch-deck-industries — create industry
-router.post('/', requireAdmin, controller.create);
+// POST /api/pitch-deck-industries â€” create industry
+router.post('/', requireAdminOrSettingsAccess, controller.create);
 
-// PUT  /api/pitch-deck-industries/:id — update industry
-router.put('/:id', requireAdmin, param('id').isInt(), controller.update);
+// PUT  /api/pitch-deck-industries/:id â€” update industry
+router.put('/:id', requireAdminOrSettingsAccess, param('id').isInt(), controller.update);
 
-// POST /api/pitch-deck-industries/:id/upload/:slot — upload image for a slide slot
-router.post('/:id/upload/:slot', requireAdmin, upload.single('image'), controller.uploadImage);
+// POST /api/pitch-deck-industries/:id/upload/:slot â€” upload image for a slide slot
+router.post('/:id/upload/:slot', requireAdminOrSettingsAccess, upload.single('image'), controller.uploadImage);
 
-// DELETE /api/pitch-deck-industries/:id — soft delete (deactivate)
-router.delete('/:id', requireAdmin, param('id').isInt(), controller.remove);
+// DELETE /api/pitch-deck-industries/:id â€” soft delete (deactivate)
+router.delete('/:id', requireAdminOrSettingsAccess, param('id').isInt(), controller.remove);
 
 module.exports = router;

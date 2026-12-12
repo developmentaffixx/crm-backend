@@ -1,11 +1,11 @@
 const express = require('express');
 const router  = express.Router();
 const multer  = require('multer');
-const { authenticate, requireAdmin } = require('../middleware/auth');
+const { authenticate, requireAdminOrSettingsAccess } = require('../middleware/auth');
 const ctrl = require('../controllers/company.controller');
 const sampleQuotationCtrl = require('../controllers/sampleQuotationGenerator.controller');
 
-// Multer — store in memory, max 2MB (images only)
+// Multer â€” store in memory, max 2MB (images only)
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 2 * 1024 * 1024 },
@@ -16,7 +16,7 @@ const upload = multer({
   },
 });
 
-// Multer — for document uploads (PDF, DOCX, DOC), max 10MB
+// Multer â€” for document uploads (PDF, DOCX, DOC), max 10MB
 const docUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
@@ -35,36 +35,36 @@ const docUpload = multer({
   },
 });
 
-// GET is fully public — no auth needed (logo/favicon shown on login page)
+// GET is fully public â€” no auth needed (logo/favicon shown on login page)
 router.get('/', ctrl.getCompanySettings);
 
 // All other routes require authentication + admin
-router.put('/', authenticate, requireAdmin, ctrl.updateCompanySettings);
+router.put('/', authenticate, requireAdminOrSettingsAccess, ctrl.updateCompanySettings);
 
 // Upload images
-router.post('/upload-logo',        authenticate, requireAdmin, upload.single('logo'),        ctrl.uploadLogo);
-router.post('/upload-favicon',     authenticate, requireAdmin, upload.single('favicon'),     ctrl.uploadFavicon);
-router.post('/upload-upi-qr',      authenticate, requireAdmin, upload.single('upi_qr'),     ctrl.uploadUpiQr);
-router.post('/upload-letterhead',  authenticate, requireAdmin, upload.single('letterhead'),  ctrl.uploadLetterhead);
-router.post('/upload-quotation-letterhead', authenticate, requireAdmin, upload.single('letterhead'), ctrl.uploadQuotationLetterhead);
+router.post('/upload-logo',        authenticate, requireAdminOrSettingsAccess, upload.single('logo'),        ctrl.uploadLogo);
+router.post('/upload-favicon',     authenticate, requireAdminOrSettingsAccess, upload.single('favicon'),     ctrl.uploadFavicon);
+router.post('/upload-upi-qr',      authenticate, requireAdminOrSettingsAccess, upload.single('upi_qr'),     ctrl.uploadUpiQr);
+router.post('/upload-letterhead',  authenticate, requireAdminOrSettingsAccess, upload.single('letterhead'),  ctrl.uploadLetterhead);
+router.post('/upload-quotation-letterhead', authenticate, requireAdminOrSettingsAccess, upload.single('letterhead'), ctrl.uploadQuotationLetterhead);
 
 // Remove images
-router.delete('/remove-logo',        authenticate, requireAdmin, ctrl.removeLogo);
-router.delete('/remove-favicon',     authenticate, requireAdmin, ctrl.removeFavicon);
-router.delete('/remove-upi-qr',      authenticate, requireAdmin, ctrl.removeUpiQr);
-router.delete('/remove-letterhead',  authenticate, requireAdmin, ctrl.removeLetterhead);
-router.delete('/remove-quotation-letterhead', authenticate, requireAdmin, ctrl.removeQuotationLetterhead);
+router.delete('/remove-logo',        authenticate, requireAdminOrSettingsAccess, ctrl.removeLogo);
+router.delete('/remove-favicon',     authenticate, requireAdminOrSettingsAccess, ctrl.removeFavicon);
+router.delete('/remove-upi-qr',      authenticate, requireAdminOrSettingsAccess, ctrl.removeUpiQr);
+router.delete('/remove-letterhead',  authenticate, requireAdminOrSettingsAccess, ctrl.removeLetterhead);
+router.delete('/remove-quotation-letterhead', authenticate, requireAdminOrSettingsAccess, ctrl.removeQuotationLetterhead);
 
-// Sample Quotation Generator — upload PDF/DOCX/DOC, get back a PDF with quotation letterhead
+// Sample Quotation Generator â€” upload PDF/DOCX/DOC, get back a PDF with quotation letterhead
 router.post(
   '/generate-sample-quotation',
   authenticate,
-  requireAdmin,
+  requireAdminOrSettingsAccess,
   docUpload.single('document'),
   sampleQuotationCtrl.generateSampleQuotation,
 );
 
-// Status check — reports which packages are available on the server
-router.get('/sample-quotation-status', authenticate, requireAdmin, sampleQuotationCtrl.statusCheck);
+// Status check â€” reports which packages are available on the server
+router.get('/sample-quotation-status', authenticate, requireAdminOrSettingsAccess, sampleQuotationCtrl.statusCheck);
 
 module.exports = router;

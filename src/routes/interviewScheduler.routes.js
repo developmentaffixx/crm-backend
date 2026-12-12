@@ -1,6 +1,6 @@
 const express = require('express');
 const router  = express.Router();
-const { authenticate, requireAdmin } = require('../middleware/auth');
+const { authenticate, requireAdmin, requireAdminOrSettingsAccess } = require('../middleware/auth');
 const ctrl    = require('../controllers/interviewScheduler.controller');
 
 // ── Public route — joinus form (no auth) ─────────────────────────────────────
@@ -27,17 +27,17 @@ router.get('/stats',     ctrl.getStats);
 
 // Question Bank (Admin only)
 router.get('/question-bank',        ctrl.getQuestionBank);
-router.get('/question-bank/sections',        requireAdmin, ctrl.listSections);
-router.post('/question-bank/sections',       requireAdmin, ctrl.createSection);
-router.put('/question-bank/sections/order',  requireAdmin, ctrl.reorderSections);
-router.patch('/question-bank/sections/:id',  requireAdmin, ctrl.updateSection);
-router.delete('/question-bank/sections/:id', requireAdmin, ctrl.deleteSection);
-router.get('/question-bank/access', requireAdmin, ctrl.getBankAccess);
-router.put('/question-bank/access', requireAdmin, ctrl.updateBankAccess);
+router.get('/question-bank/sections',        requireAdminOrSettingsAccess, ctrl.listSections);
+router.post('/question-bank/sections',       requireAdminOrSettingsAccess, ctrl.createSection);
+router.put('/question-bank/sections/order',  requireAdminOrSettingsAccess, ctrl.reorderSections);
+router.patch('/question-bank/sections/:id',  requireAdminOrSettingsAccess, ctrl.updateSection);
+router.delete('/question-bank/sections/:id', requireAdminOrSettingsAccess, ctrl.deleteSection);
+router.get('/question-bank/access', requireAdminOrSettingsAccess, ctrl.getBankAccess);
+router.put('/question-bank/access', requireAdminOrSettingsAccess, ctrl.updateBankAccess);
 router.get('/questions',           ctrl.listQuestions);
 router.get('/questions/positions', ctrl.listPositions);
-router.post('/questions',          requireAdmin, ctrl.createQuestion);
-router.patch('/questions/:id',     requireAdmin, ctrl.updateQuestion);
-router.delete('/questions/:id',    requireAdmin, ctrl.deleteQuestion);
+router.post('/questions',          requireAdminOrSettingsAccess, ctrl.createQuestion);
+router.patch('/questions/:id',     requireAdminOrSettingsAccess, ctrl.updateQuestion);
+router.delete('/questions/:id',    requireAdminOrSettingsAccess, ctrl.deleteQuestion);
 
 module.exports = router;
