@@ -79,6 +79,7 @@ const financeDashboardRoutes = require('./src/routes/financeDashboard.routes');
 const ceoDashboardRoutes     = require('./src/routes/ceoDashboard.routes');
 const salesDashboardRoutes   = require('./src/routes/salesDashboard.routes');
 const ceoRemindersRoutes     = require('./src/routes/ceoReminders.routes');
+const ceoTrackerRoutes       = require('./src/routes/ceoTracker.routes');
 const salesMeetingsRoutes    = require('./src/routes/salesMeetings.routes');
 const meetingMomsRoutes      = require('./src/routes/meetingMoms.routes');
 const meetingRequestsRoutes  = require('./src/routes/meetingRequests.routes');
@@ -191,6 +192,7 @@ app.use('/api/finance-dashboard',      financeDashboardRoutes);
 app.use('/api/ceo-dashboard',          ceoDashboardRoutes);
 app.use('/api/sales-dashboard',        salesDashboardRoutes);
 app.use('/api/ceo-reminders',          ceoRemindersRoutes);
+app.use('/api/ceo-tracker',            ceoTrackerRoutes);
 app.use('/api/sales-meetings',         salesMeetingsRoutes);
 app.use('/api/meeting-moms',           meetingMomsRoutes);
 app.use('/api/meeting-requests',       meetingRequestsRoutes);
@@ -240,6 +242,9 @@ server.listen(PORT, () => {
 
   // ── Ensure CEO Reminder tables exist (auto-migrate on startup) ─────────────
   require('./src/config/ensureReminderTables')();
+
+  // ── Ensure CEO Tracker tables exist (Founder's Dashboard → CEO Tracker) ────
+  require('./src/config/ensureCeoTrackerTables')();
 
   // ── Ensure Sales Meetings table exists (Revenue → Meetings) ────────────────
   require('./src/config/ensureSalesMeetingsTable')();
