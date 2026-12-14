@@ -272,6 +272,22 @@ async function getUserModulePermission(userId, module) {
 }
 
 /**
+ * Allows admins, users with Settings access (see requireAdminOrSettingsAccess),
+ * or users with People Ops -> On-Boarding submenu access (>= 1).
+ * Used by the PDF tab (letterhead + sample PDF generator) on the On-Boarding page.
+ */
+async function requireAdminOrSettingsOrOnboarding(req, res, next) {
+  if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
+  if (req.user.is_admin) return next();
+  try {
+    if ((await getSubmenuAccess(req.user.id, 'people_ops', 'on_boarding')) >= 1) return next();
+  } catch (err) {
+    console.error('requireAdminOrSettingsOrOnboarding error:', err.message);
+  }
+  return requireAdminOrSettingsAccess(req, res, next);
+}
+
+/**
  * Checks if user has permission to edit a specific project or all projects.
  * - Admin: always true
  * - can_edit >= 2 (All): true for all projects
@@ -608,6 +624,7 @@ module.exports = {
   getSubmenuAccess,
   requireAdminOrSubmenu,
   requireAdminOrSettingsAccess,
+  requireAdminOrSettingsOrOnboarding,
   canApproveTasks,
   requireAdminOrTaskApprove,
   canApproveTickets,

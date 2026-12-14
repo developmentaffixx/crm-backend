@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { generateWithGemini } = require('../config/gemini');
+const { fetchCrm, crmOverdueCount } = require('../helpers/ceoTrackerCrm');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Date helpers (all dates are 'YYYY-MM-DD' strings, computed in UTC to avoid
@@ -106,16 +107,24 @@ async function collectRange(userId, start, end) {
   const today = todayIST();
   await ensureSeed(userId);
 
-  const [tasks] = await db.query(
-    `SELECT id, task_date, title, description, comment, is_priority, is_completed, completed_at,
-            carried_from_id, carried_forward_to
+  const [ownTasks] = await db.query(
+    `SELECT id, task_date, title, description, comment, is_priority, task_time, is_completed, completed_at,
+            carried_from_id, carried_forward_to, 'tracker' AS source
        FROM ceo_tracker_tasks
       WHERE user_id = ? AND deleted = 0 AND task_date BETWEEN ? AND ?
       ORDER BY task_date, id`, [userId, start, end]);
-  const [meetings] = await db.query(
-    `SELECT * FROM ceo_tracker_meetings
+  const [ownMeetings] = await db.query(
+    `SELECT *, 'tracker' AS source FROM ceo_tracker_meetings
       WHERE user_id = ? AND deleted = 0 AND meeting_date BETWEEN ? AND ?
       ORDER BY meeting_date, start_time, id`, [userId, start, end]);
+
+  // Merge existing CRM records (Tasks, Revenue Meetings, Meetings + MOM, CEO Reminders), read-only
+  const crm = await fetchCrm(userId, { start, end });
+  const byDateTime = (dk, tk) => (a, b) => String(a[dk]).localeCompare(String(b[dk]))
+    || String(a[tk] || '99:99').localeCompare(String(b[tk] || '99:99'));
+  const tasks = [...ownTasks, ...crm.tasks].sort(byDateTime('task_date', 'task_time'));
+  const meetings = [...ownMeetings, ...crm.meetings].sort(byDateTime('meeting_date', 'start_time'));
+  const reminders = crm.reminders;
   const [defs] = await db.query(
     'SELECT * FROM ceo_tracker_mandatory WHERE user_id = ? AND is_active = 1 ORDER BY sort_order, id', [userId]);
   const [logs] = await db.query(
@@ -242,11 +251,23 @@ async function collectRange(userId, start, end) {
     pending_items: live.filter((m) => m.pending_items && m.pending_items.trim()).length,
   };
 
+  // Source breakdown so the UI/AI can tell tracker entries from CRM records
+  taskStats.from_crm = tasks.filter((t) => t.source !== 'tracker').length;
+  taskStats.from_crm_completed = tasks.filter((t) => t.source !== 'tracker' && t.is_completed).length;
+  meetingStats.from_crm = live.filter((m) => m.source !== 'tracker').length;
+
+  const reminderStats = {
+    total: reminders.length,
+    open: reminders.filter((r) => r.is_open).length,
+    overdue: reminders.filter((r) => r.is_overdue).length,
+    completed: reminders.filter((r) => !r.is_open).length,
+  };
+
   return {
     range: { start, end, today },
     taskStats, dailyTrend, weeklyTrend, frequentlyMissed, repeatedPending,
     tasks, meetings, mandatory, mandatoryStats, missedMandatory, meetingStats,
-    decisionMeetings: decisions,
+    decisionMeetings: decisions, reminders, reminderStats,
   };
 }
 
@@ -273,6 +294,10 @@ function buildSummary(data) {
   if (t.overdue > 0) improve.push('Review overdue tasks, then complete, carry forward or delete them.');
   if (mt.pending_items > 0) improve.push(`${mt.pending_items} meetings have pending items to close.`);
   if (mt.follow_ups > 0) improve.push(`${mt.follow_ups} meetings have follow-up actions to track.`);
+  const rs = data.reminderStats;
+  if (rs?.total) accomplishments.push(`Sent ${rs.total} CEO reminders to Department Heads; ${rs.completed} completed or closed.`);
+  if (rs?.overdue) missed.push(`${rs.overdue} CEO reminders to Department Heads are overdue.`);
+  if (rs?.open) improve.push(`${rs.open} CEO reminders are still open with Department Heads.`);
   if (!t.total && !mt.total) improve.push('No records were saved in this period, so no analysis is possible.');
 
   return { accomplishments, missed, improvement_areas: improve };
@@ -291,10 +316,11 @@ exports.overview = async (req, res) => {
     const mandatory = await mandatoryForDate(userId, date);
     const monthData = await collectRange(userId, monthStart(date), monthEnd(date));
     const daily = mandatory.filter((m) => m.frequency === 'daily');
-    const [[{ overdue }]] = await db.query(
+    const [[{ overdue: ownOverdue }]] = await db.query(
       `SELECT COUNT(*) AS overdue FROM ceo_tracker_tasks
         WHERE user_id = ? AND deleted = 0 AND is_completed = 0 AND carried_forward_to IS NULL AND task_date < ?`,
       [userId, todayIST()]);
+    const overdue = Number(ownOverdue) + Number(await crmOverdueCount(userId, todayIST()));
 
     res.json({
       date,
@@ -309,10 +335,13 @@ exports.overview = async (req, res) => {
         meetings_total: dayData.meetingStats.total,
         meetings_attended: dayData.meetingStats.attended,
         decisions: dayData.meetingStats.decisions,
+        reminders_open: dayData.reminderStats.open,
+        reminders_overdue: dayData.reminderStats.overdue,
       },
       tasks: dayData.tasks,
       mandatory,
       meetings: dayData.meetings,
+      reminders: dayData.reminders.filter((r) => r.is_open).slice(0, 20),
       month: {
         month: date.slice(0, 7),
         taskStats: monthData.taskStats,
@@ -547,8 +576,16 @@ exports.listMeetings = async (req, res) => {
       where += ' AND meeting_date BETWEEN ? AND ?';
       params.push(`${req.query.month}-01`, monthEnd(`${req.query.month}-01`));
     }
-    const [rows] = await db.query(`SELECT * FROM ceo_tracker_meetings WHERE ${where} ORDER BY meeting_date DESC, start_time DESC, id DESC LIMIT 500`, params);
-    res.json(rows);
+    const [rows] = await db.query(`SELECT *, 'tracker' AS source FROM ceo_tracker_meetings WHERE ${where} ORDER BY meeting_date DESC, start_time DESC, id DESC LIMIT 500`, params);
+    // Merge CRM meetings for the same date / month (read-only)
+    let start = null; let end = null;
+    if (validDate(req.query.date)) { start = req.query.date; end = req.query.date; }
+    else if (MONTH_RE.test(req.query.month || '')) { start = `${req.query.month}-01`; end = monthEnd(start); }
+    else { start = addDays(todayIST(), -90); end = addDays(todayIST(), 90); }
+    const crm = await fetchCrm(req.user.id, { start, end });
+    const all = [...rows, ...crm.meetings].sort((a, b) => String(b.meeting_date).localeCompare(String(a.meeting_date))
+      || String(b.start_time || '').localeCompare(String(a.start_time || '')));
+    res.json(all);
   } catch (err) { fail(res, err, 'list meetings'); }
 };
 
@@ -609,7 +646,8 @@ exports.analytics = async (req, res) => {
         .filter((m) => m.status !== 'Cancelled' && ((m.follow_ups && m.follow_ups.trim()) || (m.pending_items && m.pending_items.trim())))
         .map((m) => ({ id: m.id, date: m.meeting_date, title: m.title, follow_ups: m.follow_ups, pending_items: m.pending_items })),
       completed_priority: tasks.filter((t) => t.is_priority && t.is_completed)
-        .map((t) => ({ id: t.id, date: t.task_date, title: t.title })),
+        .map((t) => ({ id: t.id, date: t.task_date, title: t.title, source: t.source })),
+      open_reminders: data.reminders.filter((r) => r.is_open),
     });
   } catch (err) { fail(res, err, 'analytics'); }
 };
@@ -637,8 +675,24 @@ exports.history = async (req, res) => {
       mw += ' AND (title LIKE ? OR participants LIKE ? OR summary LIKE ? OR decisions LIKE ?)';
       mp.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
     }
-    const [meetings] = await db.query(`SELECT * FROM ceo_tracker_meetings WHERE ${mw} ORDER BY meeting_date DESC, id DESC LIMIT 300`, mp);
-    res.json({ tasks, meetings });
+    const [meetings] = await db.query(`SELECT *, 'tracker' AS source FROM ceo_tracker_meetings WHERE ${mw} ORDER BY meeting_date DESC, id DESC LIMIT 300`, mp);
+
+    // Same filters applied to the merged CRM records
+    const crmOpts = { q: q || undefined };
+    if (MONTH_RE.test(req.query.month || '')) {
+      crmOpts.start = `${req.query.month}-01`; crmOpts.end = monthEnd(crmOpts.start);
+    } else if (!q) {
+      crmOpts.start = addDays(todayIST(), -90); crmOpts.end = todayIST(); // keep the unfiltered list reasonable
+    }
+    const crm = await fetchCrm(req.user.id, crmOpts);
+    let crmTasks = crm.tasks;
+    if (req.query.status === 'completed') crmTasks = crmTasks.filter((t) => t.is_completed);
+    if (req.query.status === 'pending') crmTasks = crmTasks.filter((t) => !t.is_completed);
+    const desc = (k) => (a, b) => String(b[k]).localeCompare(String(a[k]));
+    res.json({
+      tasks: [...tasks.map((t) => ({ ...t, source: 'tracker' })), ...crmTasks].sort(desc('task_date')),
+      meetings: [...meetings, ...crm.meetings].sort(desc('meeting_date')),
+    });
   } catch (err) { fail(res, err, 'history'); }
 };
 
@@ -665,12 +719,19 @@ function buildFacts(data, period) {
     weekly_trend: data.weeklyTrend,
     frequently_pending_titles: data.frequentlyMissed,
     carried_forward_still_pending: data.repeatedPending.slice(0, 40),
+    reminder_stats: data.reminderStats,
+    ceo_reminders_to_heads: data.reminders.slice(0, 60).map((r) => ({
+      title: r.title, type: r.type, priority: r.priority, recipient: r.recipient, team: r.team,
+      due_at: r.due_at, status: r.status, overdue: !!r.is_overdue,
+    })),
     tasks: data.tasks.slice(0, 300).map((x) => ({
+      source: x.source === 'tracker' ? 'CEO Tracker' : 'CRM Tasks module',
       date: x.task_date, title: x.title, description: clip(x.description, 200), comment: clip(x.comment, 300),
       high_priority: !!x.is_priority, completed: !!x.is_completed, completed_at: x.completed_at,
       carried_from_earlier_task: !!x.carried_from_id, carried_forward_to: x.carried_forward_to,
     })),
     meetings: data.meetings.slice(0, 120).map((m) => ({
+      source: m.source === 'tracker' ? 'CEO Tracker' : (m.source === 'sales_meeting' ? 'CRM Revenue Meetings' : 'CRM Meetings module'),
       date: m.meeting_date, title: m.title, category: m.category, status: m.status, minutes: m.duration_minutes,
       participants: clip(m.participants, 200), summary: clip(m.summary), decisions: clip(m.decisions),
       decision_type: m.decision_type, follow_ups: clip(m.follow_ups), pending_items: clip(m.pending_items),
@@ -706,7 +767,7 @@ exports.generateAiReport = async (req, res) => {
     const data = await collectRange(req.user.id, start, end);
     const facts = buildFacts(data, period);
 
-    if (!data.taskStats.total && !data.meetingStats.total && !data.mandatoryStats.completed) {
+    if (!data.taskStats.total && !data.meetingStats.total && !data.mandatoryStats.completed && !data.reminderStats.total) {
       return res.status(400).json({ message: 'No records saved in this period. Add tasks or meetings first.' });
     }
 
@@ -720,6 +781,7 @@ STRICT RULES:
 - If the records do not contain enough information for a section, say so in "facts" (for example "No decisions were recorded in this period.").
 - Do not praise or criticise beyond what the numbers show. Be plain and concise.
 - Use the CEO's comments as context only. Do not treat comments as proof of outcomes.
+- Each task/meeting has a "source": entries typed into the CEO Tracker, or records merged from CRM modules (Tasks, Revenue Meetings, Meetings). "ceo_reminders_to_heads" are reminders the CEO sent to Department Heads; use them for pending commitments and follow-ups.
 
 Return ONLY valid JSON with exactly these keys. Each value is {"facts": [string], "observations": [string]}:
 ${SECTION_KEYS.map(([k, label]) => `- "${k}": ${label}`).join('\n')}

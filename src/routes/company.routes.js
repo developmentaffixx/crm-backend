@@ -1,7 +1,7 @@
 const express = require('express');
 const router  = express.Router();
 const multer  = require('multer');
-const { authenticate, requireAdminOrSettingsAccess } = require('../middleware/auth');
+const { authenticate, requireAdminOrSettingsAccess, requireAdminOrSettingsOrOnboarding } = require('../middleware/auth');
 const ctrl = require('../controllers/company.controller');
 const sampleQuotationCtrl = require('../controllers/sampleQuotationGenerator.controller');
 
@@ -46,25 +46,25 @@ router.post('/upload-logo',        authenticate, requireAdminOrSettingsAccess, u
 router.post('/upload-favicon',     authenticate, requireAdminOrSettingsAccess, upload.single('favicon'),     ctrl.uploadFavicon);
 router.post('/upload-upi-qr',      authenticate, requireAdminOrSettingsAccess, upload.single('upi_qr'),     ctrl.uploadUpiQr);
 router.post('/upload-letterhead',  authenticate, requireAdminOrSettingsAccess, upload.single('letterhead'),  ctrl.uploadLetterhead);
-router.post('/upload-quotation-letterhead', authenticate, requireAdminOrSettingsAccess, upload.single('letterhead'), ctrl.uploadQuotationLetterhead);
+router.post('/upload-quotation-letterhead', authenticate, requireAdminOrSettingsOrOnboarding, upload.single('letterhead'), ctrl.uploadQuotationLetterhead);
 
 // Remove images
 router.delete('/remove-logo',        authenticate, requireAdminOrSettingsAccess, ctrl.removeLogo);
 router.delete('/remove-favicon',     authenticate, requireAdminOrSettingsAccess, ctrl.removeFavicon);
 router.delete('/remove-upi-qr',      authenticate, requireAdminOrSettingsAccess, ctrl.removeUpiQr);
 router.delete('/remove-letterhead',  authenticate, requireAdminOrSettingsAccess, ctrl.removeLetterhead);
-router.delete('/remove-quotation-letterhead', authenticate, requireAdminOrSettingsAccess, ctrl.removeQuotationLetterhead);
+router.delete('/remove-quotation-letterhead', authenticate, requireAdminOrSettingsOrOnboarding, ctrl.removeQuotationLetterhead);
 
 // Sample Quotation Generator â€” upload PDF/DOCX/DOC, get back a PDF with quotation letterhead
 router.post(
   '/generate-sample-quotation',
   authenticate,
-  requireAdminOrSettingsAccess,
+  requireAdminOrSettingsOrOnboarding,
   docUpload.single('document'),
   sampleQuotationCtrl.generateSampleQuotation,
 );
 
 // Status check â€” reports which packages are available on the server
-router.get('/sample-quotation-status', authenticate, requireAdminOrSettingsAccess, sampleQuotationCtrl.statusCheck);
+router.get('/sample-quotation-status', authenticate, requireAdminOrSettingsOrOnboarding, sampleQuotationCtrl.statusCheck);
 
 module.exports = router;
