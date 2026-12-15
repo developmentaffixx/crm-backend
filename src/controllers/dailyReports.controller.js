@@ -1,5 +1,12 @@
 const { validationResult } = require('express-validator');
 const db = require('../config/db');
+const { getSubmenuAccess } = require('../middleware/auth');
+
+/** Admins, or users whose Revenue > Daily Reporting submenu access is "All" (2), can see every user's reports. */
+async function canViewAllReports(user) {
+  if (user.is_admin) return true;
+  return (await getSubmenuAccess(user.id, 'revenue', 'daily_reporting')) >= 2;
+}
 
 // ─── Helper: fetch daily targets from DB ─────────────────────────────────────
 async function getDailyTargetsFromDB() {
@@ -88,7 +95,7 @@ exports.autoStats = async (req, res) => {
   try {
     const { date } = req.query;
     const targetDate = (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) ? date : todayIST();
-    const userId = (!req.user.is_admin) ? req.user.id : (req.query.user_id || null);
+    const userId = (!(await canViewAllReports(req.user))) ? req.user.id : (req.query.user_id || null);
 
     // Use date range to avoid timezone issues (start of day to end of day)
     const dateStart = `${targetDate} 00:00:00`;
@@ -286,8 +293,8 @@ exports.list = async (req, res) => {
     let where = '1=1';
     const params = [];
 
-    // Non-admin can only see their own reports
-    if (!req.user.is_admin) {
+    // Users without "All" access can only see their own reports
+    if (!(await canViewAllReports(req.user))) {
       where += ' AND dr.user_id = ?';
       params.push(req.user.id);
     } else if (user_id) {
@@ -369,7 +376,7 @@ exports.getOne = async (req, res) => {
     if (rows.length === 0) return res.status(404).json({ message: 'Report not found' });
 
     // Non-admin can only see their own
-    if (!req.user.is_admin && rows[0].user_id !== req.user.id) {
+    if (rows[0].user_id !== req.user.id && !(await canViewAllReports(req.user))) {
       return res.status(403).json({ message: 'Access denied' });
     }
 
@@ -507,7 +514,7 @@ exports.weeklySummary = async (req, res) => {
     let where = 'dr.report_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)';
     const params = [];
 
-    if (!req.user.is_admin) {
+    if (!(await canViewAllReports(req.user))) {
       where += ' AND dr.user_id = ?';
       params.push(req.user.id);
     } else if (user_id) {
