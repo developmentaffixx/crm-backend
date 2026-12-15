@@ -1,6 +1,7 @@
 const { validationResult } = require('express-validator');
 const db = require('../config/db');
 const A = require('../helpers/leadAccess');
+const { getUserModulePermission } = require('../middleware/auth');
 const { generateLeadId, markLeadWon } = require('../helpers/leadIds');
 
 /**
@@ -498,8 +499,8 @@ exports.update = async (req, res) => {
     const lead = rows[0];
     // Fix 3: Allow admin, creator, or assigned person to edit
     // Using == (loose) to handle int vs string type mismatch from JWT token
-    if (!req.user.is_admin && Number(lead.created_by) !== Number(req.user.id) && Number(lead.assigned_to) !== Number(req.user.id)) {
-      return res.status(403).json({ message: 'Only the creator, assigned person, or admin can edit this lead' });
+    if (!(await A.canEditLead(req.user, lead))) {
+      return res.status(403).json({ message: 'You do not have permission to edit this lead' });
     }
 
     const allowed = [
@@ -615,7 +616,7 @@ exports.updateStatus = async (req, res) => {
     if (rows.length === 0) return res.status(404).json({ message: 'Lead not found' });
 
     const lead = rows[0];
-    if (!req.user.is_admin && Number(lead.created_by) !== Number(req.user.id) && Number(lead.assigned_to) !== Number(req.user.id)) {
+    if (!(await A.canEditLead(req.user, lead))) {
       return res.status(403).json({ message: 'Access denied' });
     }
 
@@ -675,8 +676,8 @@ exports.remove = async (req, res) => {
     if (rows.length === 0) return res.status(404).json({ message: 'Lead not found' });
 
     const lead = rows[0];
-    if (!req.user.is_admin && Number(lead.created_by) !== Number(req.user.id)) {
-      return res.status(403).json({ message: 'Only the creator or admin can delete this lead' });
+    if (!(await A.canDeleteLead(req.user, lead))) {
+      return res.status(403).json({ message: 'You do not have permission to delete this lead' });
     }
 
     await db.query('UPDATE leads SET deleted = 1 WHERE id = ?', [req.params.id]);
@@ -869,9 +870,12 @@ exports.updateFollowUp = async (req, res) => {
 
     const followUp = rows[0];
 
-    // Only the creator or admin can edit
+    // The creator, an admin, or someone with Sales Edit + View "All" can edit
     if (!req.user.is_admin && Number(followUp.created_by) !== Number(req.user.id)) {
-      return res.status(403).json({ message: 'Only the creator or admin can edit this follow-up' });
+      const perms = await getUserModulePermission(req.user.id, 'revenue');
+      if (!((perms.can_edit || 0) >= 1 && (perms.can_view || 0) >= 2)) {
+        return res.status(403).json({ message: 'Only the creator or admin can edit this follow-up' });
+      }
     }
 
     const { type, note, outcome, follow_up_date, created_at } = req.body;
@@ -935,8 +939,9 @@ exports.getFollowUpReminders = async (req, res) => {
     let userFilter = '';
     const params = [];
 
-    // Non-admin: only see reminders for leads assigned to, created by, or follow-ups created by them
-    if (!req.user.is_admin) {
+    // Without View "All": only reminders for leads assigned to, created by, or follow-ups created by them
+    const reminderPerms = req.user.is_admin ? null : await getUserModulePermission(req.user.id, 'revenue');
+    if (!req.user.is_admin && (reminderPerms.can_view || 0) < 2) {
       userFilter = 'AND (l.assigned_to = ? OR l.created_by = ? OR f.created_by = ?)';
       params.push(req.user.id, req.user.id, req.user.id);
     }

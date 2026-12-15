@@ -85,6 +85,30 @@ async function canViewLead(user, lead) {
 }
 
 /**
+ * Can this user edit this lead? Admin, the creator, the assigned person, or anyone whose
+ * Sales "Edit" switch is on and who can see the lead (Settings → Roles → Sales).
+ */
+async function canEditLead(user, lead) {
+  if (user.is_admin) return true;
+  if (Number(lead.created_by) === Number(user.id) || Number(lead.assigned_to) === Number(user.id)) return true;
+  const perms = await getUserModulePermission(user.id, 'revenue');
+  if ((perms.can_edit || 0) < 1) return false;
+  return canViewLead(user, lead);
+}
+
+/**
+ * Can this user delete this lead? Admin, the creator, or anyone whose Sales "Delete" switch
+ * is on and who can see the lead.
+ */
+async function canDeleteLead(user, lead) {
+  if (user.is_admin) return true;
+  if (Number(lead.created_by) === Number(user.id)) return true;
+  const perms = await getUserModulePermission(user.id, 'revenue');
+  if ((perms.can_delete || 0) < 1) return false;
+  return canViewLead(user, lead);
+}
+
+/**
  * Route middleware for /api/leads/:id/... routes that read or write data of one lead
  * (follow-ups, SWOT, qualification, summary). Same rule as opening the lead: 404 when it
  * does not exist, 403 when the user may not see it.
@@ -343,6 +367,8 @@ module.exports = {
   canAssignLeads,
   leadScope,
   canViewLead,
+  canEditLead,
+  canDeleteLead,
   requireLeadAccess,
   getResearchGateFrom,
   isResearchRequired,
