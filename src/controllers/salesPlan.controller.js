@@ -1,13 +1,33 @@
 const db = require('../config/db');
+const { getUserModulePermission } = require('../middleware/auth');
+
+/** Admins, or Sales users with Edit on and View "All", can manage the sales plan. */
+async function canManagePlan(user) {
+  if (!user) return false;
+  if (user.is_admin) return true;
+  const perms = await getUserModulePermission(user.id, 'revenue');
+  return (perms.can_edit || 0) >= 1 && (perms.can_view || 0) >= 2;
+}
+
+/** Route middleware: only people who can manage the sales plan may continue. */
+async function requirePlanManager(req, res, next) {
+  try {
+    if (await canManagePlan(req.user)) return next();
+    return res.status(403).json({ message: 'Access denied' });
+  } catch (err) {
+    console.error('requirePlanManager error:', err);
+    return res.status(500).json({ message: 'Server error' });
+  }
+}
 
 /**
  * GET /api/sales-plan
  * Returns all sales plan sections. Accessible to all authenticated users.
- * Non-admin users only see sections where visible_to_users = 1.
+ * Users who cannot manage the plan only see sections where visible_to_users = 1.
  */
 async function getAll(req, res) {
   try {
-    const isAdmin = req.user && req.user.is_admin;
+    const isAdmin = await canManagePlan(req.user);
 
     let query = 'SELECT section, data, updated_at, visible_to_users FROM sales_plan ORDER BY id';
     // Non-admin users only get visible sections
@@ -116,4 +136,4 @@ async function toggleVisibility(req, res) {
   }
 }
 
-module.exports = { getAll, updateSection, toggleVisibility };
+module.exports = { getAll, updateSection, toggleVisibility, requirePlanManager };

@@ -262,7 +262,7 @@ exports.hourly = async (req, res) => {
  */
 exports.recent = async (req, res) => {
   try {
-    if (!req.user.is_admin) return res.status(403).json({ message: 'Admin only' });
+    if (!(await A.isSalesManager(req.user))) return res.status(403).json({ message: 'Access denied' });
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 15, 1), 50);
     const [rows] = await db.query(
       `SELECT l.id, l.lead_id, l.name, l.business_name, l.phone, l.source, l.created_at,
@@ -388,20 +388,21 @@ exports.create = async (req, res) => {
   try {
     // Who the new lead belongs to. Only an admin can create a lead for someone else: a coordinator
     // assigns it from the lead after it has its research points, so the 5-point rule is not skipped.
+    const isManager = await A.isSalesManager(req.user);
     const requestedOwner = A.toIntOrNull(assigned_to);
     if (assigned_to !== undefined && assigned_to !== null && assigned_to !== '' && !requestedOwner) {
       return res.status(400).json({ message: 'assigned_to must be a valid user' });
     }
     if (requestedOwner && requestedOwner !== req.user.id) {
-      if (!req.user.is_admin) {
+      if (!isManager) {
         return res.status(403).json({ message: 'You can only create leads for yourself. Assign the lead from its page once it has 5 research points.' });
       }
       const [owner] = await db.query('SELECT id FROM users WHERE id = ? AND deleted = 0 AND is_active = 1', [requestedOwner]);
       if (!owner.length) return res.status(400).json({ message: 'The selected person was not found or is inactive' });
     }
 
-    // Only admins can set the creation date (a back-dated lead would skip the research-points rule)
-    const created_at = req.user.is_admin ? created_at_input : undefined;
+    // Only Sales managers can set the creation date (a back-dated lead would skip the research-points rule)
+    const created_at = isManager ? created_at_input : undefined;
 
     // Warn about an existing lead with the same phone number or business name
     if (!confirm_duplicate) {
@@ -757,8 +758,8 @@ exports.addFollowUp = async (req, res) => {
       return res.status(400).json({ message: 'Next follow-up date is required' });
     }
 
-    // Research points must be filled before follow-ups can be added (admins are exempt)
-    if (!req.user.is_admin && A.isResearchRequired(rows[0], await A.getResearchGateFrom())) {
+    // Research points must be filled before follow-ups can be added (Sales managers are exempt)
+    if (!(await A.isSalesManager(req.user)) && A.isResearchRequired(rows[0], await A.getResearchGateFrom())) {
       const have = (await A.researchCounts([rows[0].id])).get(rows[0].id) || 0;
       if (have < A.RESEARCH_POINTS_REQUIRED) {
         return res.status(400).json({
@@ -1015,8 +1016,8 @@ exports.getFollowUpCustomOptions = async (req, res) => {
  */
 exports.convert = async (req, res) => {
   try {
-    if (!req.user.is_admin) {
-      return res.status(403).json({ message: 'Only admin can convert leads to clients' });
+    if (!(await A.isSalesManager(req.user))) {
+      return res.status(403).json({ message: 'You do not have permission to convert leads to clients' });
     }
 
     const [rows] = await db.query('SELECT * FROM leads WHERE id = ? AND deleted = 0', [req.params.id]);
@@ -1073,10 +1074,10 @@ exports.bulkReassign = async (req, res) => {
       return res.status(404).json({ message: 'Target user not found or inactive' });
     }
 
-    // Specific leads, or (admin only, as before) every lead nobody owns yet
+    // Specific leads, or (Sales managers only) every lead nobody owns yet
     let ids = Array.isArray(lead_ids) ? lead_ids.map(Number).filter(Boolean) : [];
     if (ids.length === 0) {
-      if (!req.user.is_admin) return res.status(400).json({ message: 'Select the leads to assign' });
+      if (!(await A.isSalesManager(req.user))) return res.status(400).json({ message: 'Select the leads to assign' });
       const [unassigned] = await db.query('SELECT id FROM leads WHERE assigned_to IS NULL AND deleted = 0');
       ids = unassigned.map((r) => r.id);
     }

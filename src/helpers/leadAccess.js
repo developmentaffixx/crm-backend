@@ -47,6 +47,19 @@ async function canAssignLeads(user) {
 }
 
 /**
+ * Full Sales access: an admin, or a user with every Sales switch on (View = All, Create, Edit, Delete).
+ * These people can also convert leads to clients, create leads for others, set a creation date,
+ * skip the research-points rule and see the newest leads.
+ */
+async function isSalesManager(user) {
+  if (!user) return false;
+  if (user.is_admin) return true;
+  const perms = await getUserModulePermission(user.id, 'revenue');
+  return (perms.can_view || 0) >= 2 && (perms.can_create || 0) >= 1
+    && (perms.can_edit || 0) >= 1 && (perms.can_delete || 0) >= 1;
+}
+
+/**
  * SQL fragment limiting leads to what the user may see.
  *  - admins and "All" level: everything
  *  - everyone else: leads assigned to or created by them, plus leads that have a
@@ -196,6 +209,7 @@ async function assignLeads({ leadIds, toUserId, actor, reason }) {
 
   const gate = await getResearchGateFrom();
   const counts = await researchCounts(leadIds);
+  const skipResearchRule = await isSalesManager(actor);
 
   // The owner change and its history row are saved together, on rows locked while we decide
   const conn = await db.getConnection();
@@ -214,7 +228,7 @@ async function assignLeads({ leadIds, toUserId, actor, reason }) {
         result.skipped.push({ ...info, reason: toUserId ? 'Already assigned to this person' : 'Already unassigned' });
         continue;
       }
-      if (toUserId && !actor.is_admin && isResearchRequired(l, gate)) {
+      if (toUserId && !skipResearchRule && isResearchRequired(l, gate)) {
         const have = counts.get(l.id) || 0;
         if (have < RESEARCH_POINTS_REQUIRED) {
           result.skipped.push({ ...info, reason: `Needs ${RESEARCH_POINTS_REQUIRED} research points first (has ${have})` });
@@ -366,6 +380,7 @@ module.exports = {
   toIntOrNull,
   canAssignLeads,
   leadScope,
+  isSalesManager,
   canViewLead,
   canEditLead,
   canDeleteLead,

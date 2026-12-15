@@ -1,11 +1,22 @@
 const { validationResult } = require('express-validator');
 const db = require('../config/db');
-const { getSubmenuAccess } = require('../middleware/auth');
+const { getSubmenuAccess, getUserModulePermission } = require('../middleware/auth');
 
 /** Admins, or users whose Revenue > Daily Reporting submenu access is "All" (2), can see every user's reports. */
 async function canViewAllReports(user) {
   if (user.is_admin) return true;
   return (await getSubmenuAccess(user.id, 'revenue', 'daily_reporting')) >= 2;
+}
+
+/**
+ * May this user change (action 'can_edit') or delete ('can_delete') someone else's report?
+ * Admins, or users who can see all reports and have the Sales Edit / Delete switch on.
+ */
+async function canChangeOthersReport(user, action) {
+  if (user.is_admin) return true;
+  if (!(await canViewAllReports(user))) return false;
+  const perms = await getUserModulePermission(user.id, 'revenue');
+  return (perms[action] || 0) >= 1;
 }
 
 // ─── Helper: fetch daily targets from DB ─────────────────────────────────────
@@ -441,8 +452,8 @@ exports.update = async (req, res) => {
     const [existing] = await db.query('SELECT * FROM daily_reports WHERE id = ?', [req.params.id]);
     if (existing.length === 0) return res.status(404).json({ message: 'Report not found' });
 
-    // Only owner or admin can update
-    if (!req.user.is_admin && existing[0].user_id !== req.user.id) {
+    // Only the owner, an admin, or someone with Sales Edit + Daily Reporting "All" can update
+    if (existing[0].user_id !== req.user.id && !(await canChangeOthersReport(req.user, 'can_edit'))) {
       return res.status(403).json({ message: 'Access denied' });
     }
 
@@ -492,7 +503,7 @@ exports.remove = async (req, res) => {
     const [existing] = await db.query('SELECT * FROM daily_reports WHERE id = ?', [req.params.id]);
     if (existing.length === 0) return res.status(404).json({ message: 'Report not found' });
 
-    if (!req.user.is_admin && existing[0].user_id !== req.user.id) {
+    if (existing[0].user_id !== req.user.id && !(await canChangeOthersReport(req.user, 'can_delete'))) {
       return res.status(403).json({ message: 'Access denied' });
     }
 
