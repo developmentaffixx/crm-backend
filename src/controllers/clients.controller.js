@@ -812,6 +812,14 @@ exports.addClientService = async (req, res) => {
       [clientId, plan_id, service_id, start_date, end_date || null, amount || 0, notes || null, req.user.id]
     );
 
+    // Service Capacity Monitoring: record the addition and re-check targets
+    const capacity = require('../helpers/serviceCapacity');
+    capacity.logEngagementEvent({
+      clientPlanId: result.insertId, clientId: Number(clientId), serviceId: service_id, type: 'added',
+      effectiveDate: start_date, amount: amount || 0, userId: req.user.id,
+    });
+    capacity.scheduleCheck();
+
     const [row] = await db.query(
       `SELECT cp.*,
               p.name AS plan_name, p.price AS plan_price, p.duration AS plan_duration,

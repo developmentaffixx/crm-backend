@@ -21,9 +21,17 @@ exports.dropdown = async (req, res) => {
       : 'l.id, l.name, l.business_name, l.email, l.phone, l.address, l.city, l.state';
     // Contact details are only returned for leads the user may see (same rule as the leads list)
     if (!minimal) {
-      const scope = await A.leadScope(req.user);
-      where += scope.sql;
-      params.push(...scope.params);
+      // ?for=finance (Quotations page): users with Finance module access may link any lead
+      let financeAccess = false;
+      if (req.query.for === 'finance' && !req.user.is_admin) {
+        const fin = await getUserModulePermission(req.user.id, 'finance');
+        financeAccess = (fin.can_view || 0) >= 1;
+      }
+      if (!financeAccess) {
+        const scope = await A.leadScope(req.user);
+        where += scope.sql;
+        params.push(...scope.params);
+      }
     }
     const [rows] = await db.query(
       `SELECT ${columns} FROM leads l WHERE ${where} ORDER BY COALESCE(NULLIF(l.business_name, ''), l.name) ASC`,

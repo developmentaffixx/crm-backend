@@ -401,6 +401,37 @@ exports.getUnifiedNotifications = async (req, res) => {
       }
     }
 
+    // ─── 9b. Service capacity alerts (replacement requirements) ──────────────────
+    // Initial / reminder / deadline / overdue / escalation alerts for the Sales Head,
+    // assigned Sales Executive and Founder. Unread only; full history is on the requirement.
+    try {
+      const [capRows] = await db.query(
+        `SELECT n.id, n.requirement_id, n.type, n.severity, n.title, n.message, n.link, n.created_at
+           FROM requirement_notifications n
+          WHERE n.user_id = ? AND n.is_read = 0
+          ORDER BY n.created_at DESC
+          LIMIT 20`,
+        [userId]
+      );
+      capRows.forEach(r => {
+        notifications.push({
+          id: `capacity-${r.id}`,
+          category: 'capacity_alert',
+          priority: r.severity === 'high' ? 'high' : r.severity === 'low' ? 'low' : 'medium',
+          title: r.title,
+          subtitle: r.type === 'escalation' || r.type === 'overdue' ? 'Escalation' : 'Service capacity',
+          message: r.message || '',
+          link: r.link || '/revenue/service-replacements',
+          date: r.created_at,
+          days_overdue: 0,
+        });
+      });
+    } catch (capErr) {
+      if (capErr.code !== 'ER_NO_SUCH_TABLE') {
+        console.error('Service capacity notifications error:', capErr.message);
+      }
+    }
+
     // ─── 10. Approval requests awaiting action (tasks + tickets) ─────────────────
     // Admin / CEO: everything raised by Heads (plain members' items are handled by
     // their Head, same as the Approvals page). Head: their team members' items.
@@ -671,6 +702,7 @@ exports.getUnifiedNotifications = async (req, res) => {
         smm_notification: notifications.filter(n => n.category === 'smm_notification').length,
         approval: notifications.filter(n => n.category === 'approval').length,
         ceo_reminder: notifications.filter(n => n.category === 'ceo_reminder').length,
+        capacity_alert: notifications.filter(n => n.category === 'capacity_alert').length,
       },
     };
 

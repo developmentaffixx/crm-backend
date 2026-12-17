@@ -78,6 +78,7 @@ const hrDashboardRoutes      = require('./src/routes/hrDashboard.routes');
 const financeDashboardRoutes = require('./src/routes/financeDashboard.routes');
 const ceoDashboardRoutes     = require('./src/routes/ceoDashboard.routes');
 const salesDashboardRoutes   = require('./src/routes/salesDashboard.routes');
+const serviceCapacityRoutes  = require('./src/routes/serviceCapacity.routes');
 const ceoRemindersRoutes     = require('./src/routes/ceoReminders.routes');
 const ceoTrackerRoutes       = require('./src/routes/ceoTracker.routes');
 const salesMeetingsRoutes    = require('./src/routes/salesMeetings.routes');
@@ -191,6 +192,7 @@ app.use('/api/hr-dashboard',           hrDashboardRoutes);
 app.use('/api/finance-dashboard',      financeDashboardRoutes);
 app.use('/api/ceo-dashboard',          ceoDashboardRoutes);
 app.use('/api/sales-dashboard',        salesDashboardRoutes);
+app.use('/api/service-capacity',       serviceCapacityRoutes);
 app.use('/api/ceo-reminders',          ceoRemindersRoutes);
 app.use('/api/ceo-tracker',            ceoTrackerRoutes);
 app.use('/api/sales-meetings',         salesMeetingsRoutes);
@@ -255,6 +257,7 @@ server.listen(PORT, () => {
   require('./src/config/ensureOnboardingBColumns')();
   require('./src/config/ensureLeaveCoordinator')();
   require('./src/config/ensureRoleExecutive')();
+  require('./src/config/ensureServiceCapacity')();   // Service Capacity Monitoring tables
   require('./src/controllers/projectAllocation.controller').ensureSchema();
 
   // ── One-time: Ensure bank_account_name column exists in company_settings ───
@@ -320,6 +323,10 @@ startLeadSheetsCron();
   // ── Start Sales Meetings Cron (every 5 min: reminders, acceptance escalation, missing prep/report) ──
   const { startSalesMeetingsCron } = require('./src/jobs/salesMeetingsCron');
   startSalesMeetingsCron();
+
+  // ── Service Capacity Monitoring (every 15 min: shortfall detection, requirements, alerts) ──
+  const { startServiceCapacityCron } = require('./src/jobs/serviceCapacityCron');
+  startServiceCapacityCron();
 
   // ── Ads two-stage approval: schema + approved → active on start date ───────
   require('./src/helpers/adsWorkflow').ensureAdsWorkflowSchema()

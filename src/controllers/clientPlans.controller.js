@@ -1,4 +1,9 @@
 const db = require('../config/db');
+const capacity = require('../helpers/serviceCapacity');
+
+// Every change to a client's plans is written to the engagement history and triggers a
+// Service Capacity check (non-blocking), so shortfalls are detected within seconds.
+const STATUS_EVENT = { cancelled: 'cancelled', expired: 'completed', active: 'reactivated', upgraded: 'upgraded' };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CLIENT PLANS - Assign/manage plans for clients
@@ -48,6 +53,12 @@ exports.assignPlan = async (req, res) => {
       [client_id, plan_id, service_id, start_date, end_date || null, amount || 0, notes || null, req.user.id]
     );
 
+    capacity.logEngagementEvent({
+      clientPlanId: result.insertId, clientId: client_id, serviceId: service_id, type: 'added',
+      effectiveDate: start_date, amount: amount || 0, userId: req.user.id,
+    });
+    capacity.scheduleCheck();
+
     const [row] = await db.query(
       `SELECT cp.*,
               p.name AS plan_name, p.price AS plan_price, p.duration AS plan_duration,
@@ -86,8 +97,22 @@ exports.updateClientPlan = async (req, res) => {
       return res.status(400).json({ message: 'No valid fields to update' });
     }
 
+    const [[before]] = await db.query('SELECT client_id, service_id, status, end_date, amount FROM client_plans WHERE id = ?', [req.params.id]);
+
     const setClauses = Object.keys(updates).map(k => `${k} = ?`).join(', ');
     await db.query(`UPDATE client_plans SET ${setClauses} WHERE id = ?`, [...Object.values(updates), req.params.id]);
+
+    if (before) {
+      const base = { clientPlanId: Number(req.params.id), clientId: before.client_id, serviceId: before.service_id, amount: updates.amount ?? before.amount, userId: req.user.id };
+      if (updates.status && updates.status !== before.status) {
+        capacity.logEngagementEvent({ ...base, type: STATUS_EVENT[updates.status] || updates.status, effectiveDate: updates.end_date || null });
+      }
+      const oldEnd = before.end_date ? String(before.end_date).slice(0, 10) : null;
+      if (updates.end_date !== undefined && updates.end_date && oldEnd && String(updates.end_date).slice(0, 10) > oldEnd) {
+        capacity.logEngagementEvent({ ...base, type: 'renewed', effectiveDate: updates.end_date });
+      }
+    }
+    capacity.scheduleCheck();
 
     const [row] = await db.query(
       `SELECT cp.*,
@@ -116,10 +141,15 @@ exports.updateClientPlan = async (req, res) => {
  */
 exports.deleteClientPlan = async (req, res) => {
   try {
-    const [existing] = await db.query('SELECT id FROM client_plans WHERE id = ?', [req.params.id]);
+    const [existing] = await db.query('SELECT id, client_id, service_id, amount FROM client_plans WHERE id = ?', [req.params.id]);
     if (existing.length === 0) return res.status(404).json({ message: 'Client plan not found' });
 
     await db.query('DELETE FROM client_plans WHERE id = ?', [req.params.id]);
+    capacity.logEngagementEvent({
+      clientPlanId: existing[0].id, clientId: existing[0].client_id, serviceId: existing[0].service_id,
+      type: 'removed', amount: existing[0].amount, userId: req.user.id,
+    });
+    capacity.scheduleCheck();
     return res.json({ message: 'Plan assignment removed' });
   } catch (err) {
     console.error('Delete client plan error:', err);
