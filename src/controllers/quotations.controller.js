@@ -58,7 +58,15 @@ exports.list = async (req, res) => {
       [...params, parseInt(limit), offset]
     );
 
-    // Summary stats
+    // Summary stats (follow the service + search filters, but not status, so the cards stay meaningful)
+    let summaryWhere = 'q.deleted = 0';
+    const summaryParams = [];
+    if (service_type) { summaryWhere += ' AND q.service_type = ?'; summaryParams.push(service_type); }
+    if (search) {
+      summaryWhere += ' AND (q.quotation_number LIKE ? OR q.client_name LIKE ? OR q.service_title LIKE ?)';
+      const s = `%${search}%`;
+      summaryParams.push(s, s, s);
+    }
     const [summary] = await db.query(
       `SELECT 
         COUNT(*) as total,
@@ -67,7 +75,8 @@ exports.list = async (req, res) => {
         SUM(CASE WHEN status = 'Accepted' THEN 1 ELSE 0 END) as accepted,
         SUM(CASE WHEN status = 'Rejected' THEN 1 ELSE 0 END) as rejected,
         SUM(CASE WHEN status = 'Accepted' THEN investment_amount ELSE 0 END) as total_value
-       FROM quotations WHERE deleted = 0`
+       FROM quotations q WHERE ${summaryWhere}`,
+      summaryParams
     );
 
     return res.json({

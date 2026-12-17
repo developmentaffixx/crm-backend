@@ -69,12 +69,14 @@ exports.getExpectedCost = async (req, res) => {
 // ─── GET /api/invoices ────────────────────────────────────────────────────────
 exports.list = async (req, res) => {
   try {
-    const { status, search, lead_id } = req.query;
+    const { status, search, lead_id, from, to } = req.query;
     let where = 'i.deleted = 0';
     const params = [];
 
     if (status) { where += ' AND i.status = ?'; params.push(status); }
     if (lead_id) { where += ' AND i.lead_id = ?'; params.push(lead_id); }
+    if (from) { where += ' AND i.bill_date >= ?'; params.push(from); }
+    if (to) { where += ' AND i.bill_date <= ?'; params.push(to); }
     if (search) {
       where += ' AND (i.invoice_number LIKE ? OR l.name LIKE ? OR l.business_name LIKE ?)';
       const s = `%${search}%`;
