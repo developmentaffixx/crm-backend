@@ -69,7 +69,7 @@ exports.getExpectedCost = async (req, res) => {
 // ─── GET /api/invoices ────────────────────────────────────────────────────────
 exports.list = async (req, res) => {
   try {
-    const { status, search, lead_id, from, to } = req.query;
+    const { status, search, lead_id, from, to, service_id } = req.query;
     let where = 'i.deleted = 0';
     const params = [];
 
@@ -77,6 +77,10 @@ exports.list = async (req, res) => {
     if (lead_id) { where += ' AND i.lead_id = ?'; params.push(lead_id); }
     if (from) { where += ' AND i.bill_date >= ?'; params.push(from); }
     if (to) { where += ' AND i.bill_date <= ?'; params.push(to); }
+    if (service_id) {
+      where += ' AND EXISTS (SELECT 1 FROM invoice_items ii WHERE ii.invoice_id = i.id AND ii.service_id = ?)';
+      params.push(service_id);
+    }
     if (search) {
       where += ' AND (i.invoice_number LIKE ? OR l.name LIKE ? OR l.business_name LIKE ?)';
       const s = `%${search}%`;
@@ -109,7 +113,18 @@ exports.list = async (req, res) => {
       total_balance: rows.reduce((sum, r) => sum + parseFloat(r.balance_amount || 0), 0),
     };
 
-    return res.json({ invoices: rows, summary });
+    // Services billed so far (only the selected client's services when a client is chosen)
+    const [serviceOptions] = await db.query(
+      `SELECT DISTINCT s.id, s.name
+         FROM invoice_items ii
+         JOIN invoices i ON i.id = ii.invoice_id AND i.deleted = 0
+         JOIN services s ON s.id = ii.service_id
+        ${lead_id ? 'WHERE i.lead_id = ?' : ''}
+        ORDER BY s.name`,
+      lead_id ? [lead_id] : []
+    );
+
+    return res.json({ invoices: rows, summary, service_options: serviceOptions });
   } catch (err) {
     console.error('Invoices list error:', err);
     return res.status(500).json({ message: 'Server error' });

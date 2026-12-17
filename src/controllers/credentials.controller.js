@@ -1,15 +1,15 @@
 const db = require('../config/db');
 const { encrypt, decrypt } = require('../config/crypto');
-const { isCeoUser } = require('../middleware/auth');
+const { isCeoUser, getUserModulePermission } = require('../middleware/auth');
 
-// ─────────────────────────────────────────────────────────────────────────────
+// -
 // Centralised Credentials (Company + Client)
 //  - Secrets are AES-256-GCM encrypted at rest and are NEVER returned by list/get.
 //    They are only returned by POST /:id/reveal, which writes an audit entry.
-//  - Managers (admin, CEO role, or listed in credential_managers) see and change
-//    everything. Other employees only see non-revoked credentials where they are
-//    the responsible employee or have been granted access.
-// ─────────────────────────────────────────────────────────────────────────────
+//  - Access is controlled in Settings > Roles & Permissions (module "credentials"),
+//    OFF by default. View level 2 (or admin/CEO) sees everything; level 1 sees only
+//    non-revoked credentials where the user is responsible or has been granted access.
+// -
 
 const SECTIONS = ['company', 'client'];
 const STATUSES = ['active', 'inactive', 'suspended', 'revoked'];
@@ -29,16 +29,32 @@ async function audit(req, credentialId, action, details) {
   }
 }
 
-async function isManager(user) {
-  if (!user) return false;
-  if (user.is_admin) return true;
-  if (await isCeoUser(user)) return true;
-  const [rows] = await db.query('SELECT 1 FROM credential_managers WHERE user_id = ? LIMIT 1', [user.id]);
-  return rows.length > 0;
-}
-
 async function isTopAdmin(user) {
   return !!user && (user.is_admin || (await isCeoUser(user)));
+}
+
+/**
+ * Effective permissions come from Settings > Roles & Permissions (module "credentials"),
+ * with per-user overrides. Everything is OFF unless a role/user is explicitly granted.
+ *   View: 0 = no menu, 1 = only credentials assigned to them, 2 = all credentials
+ *   Create / Edit / Delete: add+import / update+revoke+share / delete
+ * Admin and CEO always have full control.
+ */
+async function getPerms(user) {
+  if (await isTopAdmin(user)) return { top: true, view: 2, create: true, edit: true, delete: true };
+  const p = await getUserModulePermission(user.id, 'credentials');
+  return {
+    top: false,
+    view: Number(p.can_view) || 0,
+    create: Number(p.can_create) >= 1,
+    edit: Number(p.can_edit) >= 1,
+    delete: Number(p.can_delete) >= 1,
+  };
+}
+
+// Kept for existing call sites: "manager" = may see every credential.
+async function isManager(user) {
+  return (await getPerms(user)).view >= 2;
 }
 
 async function getSettings() {
@@ -91,10 +107,11 @@ function validate(body, { partial = false } = {}) {
   return errors;
 }
 
-// ─── GET /api/credentials?section=&department=&status=&search=&mine=1 ─────────
+// - GET /api/credentials?section=&department=&status=&search=&mine=1 -
 exports.list = async (req, res) => {
   try {
-    const manager = await isManager(req.user);
+    const perms = await getPerms(req.user);
+    const manager = perms.view >= 2;
     const { section, department, status, search, mine } = req.query;
     const where = ['c.deleted = 0'];
     const params = [];
@@ -117,14 +134,18 @@ exports.list = async (req, res) => {
       `${SELECT_SQL} WHERE ${where.join(' AND ')} ORDER BY c.section, c.department, c.account_name`,
       params
     );
-    return res.json({ is_manager: manager, data: rows.map(shape) });
+    return res.json({
+      is_manager: manager,
+      can: { view_all: manager, create: perms.create, edit: perms.edit, delete: perms.delete, admin: perms.top },
+      data: rows.map(shape),
+    });
   } catch (err) {
     console.error('List credentials error:', err);
     return res.status(500).json({ message: 'Server error' });
   }
 };
 
-// ─── GET /api/credentials/summary (managers) ──────────────────────────────────
+// - GET /api/credentials/summary (managers) -
 exports.summary = async (_req, res) => {
   try {
     const [bySection] = await db.query(
@@ -153,14 +174,14 @@ exports.summary = async (_req, res) => {
   }
 };
 
-// ─── GET /api/credentials/:id ─────────────────────────────────────────────────
+// - GET /api/credentials/:id -
 exports.getOne = async (req, res) => {
   try {
-    const manager = await isManager(req.user);
-    const row = await findAccessible(req.user, req.params.id, manager);
+    const perms = await getPerms(req.user);
+    const row = await findAccessible(req.user, req.params.id, perms.view >= 2);
     if (!row) return res.status(404).json({ message: 'Credential not found' });
     let access = [];
-    if (manager) {
+    if (perms.edit) {
       [access] = await db.query(
         `SELECT a.user_id, CONCAT(u.first_name, ' ', u.last_name) AS name, u.email, u.department, a.created_at
          FROM credential_access a JOIN users u ON u.id = a.user_id WHERE a.credential_id = ?`,
@@ -174,7 +195,7 @@ exports.getOne = async (req, res) => {
   }
 };
 
-// ─── POST /api/credentials ────────────────────────────────────────────────────
+// - POST /api/credentials -
 async function insertCredential(body, userId, settings) {
   const section = body.section;
   let clientName = clean(body.client_name);
@@ -227,7 +248,7 @@ exports.create = async (req, res) => {
   }
 };
 
-// ─── PUT /api/credentials/:id ─────────────────────────────────────────────────
+// - PUT /api/credentials/:id -
 exports.update = async (req, res) => {
   try {
     const errors = validate(req.body, { partial: true });
@@ -301,7 +322,7 @@ exports.update = async (req, res) => {
   }
 };
 
-// ─── POST /api/credentials/:id/revoke  (status -> revoked, keeps history) ─────
+// - POST /api/credentials/:id/revoke  (status -> revoked, keeps history) -
 exports.revoke = async (req, res) => {
   try {
     const [r] = await db.query(
@@ -315,7 +336,7 @@ exports.revoke = async (req, res) => {
   }
 };
 
-// ─── DELETE /api/credentials/:id (soft delete, admin/CEO only) ────────────────
+// - DELETE /api/credentials/:id (soft delete, admin/CEO only) -
 exports.remove = async (req, res) => {
   try {
     const [r] = await db.query('UPDATE credentials SET deleted = 1, updated_by = ? WHERE id = ? AND deleted = 0', [req.user.id, req.params.id]);
@@ -328,7 +349,7 @@ exports.remove = async (req, res) => {
   }
 };
 
-// ─── POST /api/credentials/:id/reveal ─────────────────────────────────────────
+// - POST /api/credentials/:id/reveal -
 exports.reveal = async (req, res) => {
   try {
     const manager = await isManager(req.user);
@@ -344,7 +365,7 @@ exports.reveal = async (req, res) => {
   }
 };
 
-// ─── Access grants (managers) ─────────────────────────────────────────────────
+// - Access grants (managers) -
 exports.grantAccess = async (req, res) => {
   try {
     const userId = Number(req.body.user_id);
@@ -374,7 +395,7 @@ exports.revokeAccess = async (req, res) => {
   }
 };
 
-// ─── GET /api/credentials/audit?credential_id= (managers) ─────────────────────
+// - GET /api/credentials/audit?credential_id= (managers) -
 exports.auditLog = async (req, res) => {
   try {
     const params = [];
@@ -394,7 +415,7 @@ exports.auditLog = async (req, res) => {
   }
 };
 
-// ─── Settings: company-approved recovery details (admin/CEO) ──────────────────
+// - Settings: company-approved recovery details (admin/CEO) -
 exports.getSettings = async (_req, res) => {
   try { return res.json(await getSettings()); }
   catch (err) { console.error(err); return res.status(500).json({ message: 'Server error' }); }
@@ -439,27 +460,7 @@ exports.applyRecoveryDefaults = async (req, res) => {
   }
 };
 
-// ─── Managers list (admin/CEO) ────────────────────────────────────────────────
-exports.listManagers = async (_req, res) => {
-  const [rows] = await db.query(
-    `SELECT m.user_id, CONCAT(u.first_name, ' ', u.last_name) AS name, u.email, u.designation
-     FROM credential_managers m JOIN users u ON u.id = m.user_id`);
-  return res.json(rows);
-};
-exports.addManager = async (req, res) => {
-  const userId = Number(req.body.user_id);
-  if (!userId) return res.status(400).json({ message: 'user_id is required' });
-  await db.query('INSERT IGNORE INTO credential_managers (user_id, granted_by) VALUES (?, ?)', [userId, req.user.id]);
-  await audit(req, null, 'manager_added', `user ${userId}`);
-  return res.json({ message: 'Manager added' });
-};
-exports.removeManager = async (req, res) => {
-  await db.query('DELETE FROM credential_managers WHERE user_id = ?', [req.params.userId]);
-  await audit(req, null, 'manager_removed', `user ${req.params.userId}`);
-  return res.json({ message: 'Manager removed' });
-};
-
-// ─── Pickers ──────────────────────────────────────────────────────────────────
+// - Pickers -
 exports.options = async (_req, res) => {
   try {
     const [users] = await db.query(
@@ -475,7 +476,7 @@ exports.options = async (_req, res) => {
   }
 };
 
-// ─── POST /api/credentials/import  (managers) ─────────────────────────────────
+// - POST /api/credentials/import  (managers) -
 // Body: { rows: [{ section, account_name, username, vault_reference, ownership, client_name,
 //   department, responsible_email, purpose, recovery_email, recovery_mobile, status, login_url }] }
 // Any "password" field is deliberately ignored: secrets must be entered through the
@@ -537,7 +538,7 @@ exports.importRows = async (req, res) => {
   }
 };
 
-// ─── POST /api/credentials/reconcile (managers) ───────────────────────────────
+// - POST /api/credentials/reconcile (managers) -
 // Compares the master sheet rows against the CRM register (no secrets involved).
 exports.reconcile = async (req, res) => {
   try {
@@ -569,23 +570,22 @@ exports.reconcile = async (req, res) => {
   }
 };
 
-// ─── Middleware ───────────────────────────────────────────────────────────────
-exports.requireManager = async (req, res, next) => {
+// - Middleware (permissions come from Roles & Permissions > Credentials) -
+const guard = (check) => async (req, res, next) => {
   try {
-    if (await isManager(req.user)) return next();
-    return res.status(403).json({ message: 'Credential manager access required' });
+    const p = await getPerms(req.user);
+    if (check(p)) return next();
+    return res.status(403).json({ message: 'Access denied' });
   } catch (err) {
-    console.error('requireManager error:', err);
+    console.error('credentials guard error:', err);
     return res.status(500).json({ message: 'Server error' });
   }
 };
 
-exports.requireTopAdmin = async (req, res, next) => {
-  try {
-    if (await isTopAdmin(req.user)) return next();
-    return res.status(403).json({ message: 'Admin or CEO access required' });
-  } catch (err) {
-    console.error('requireTopAdmin error:', err);
-    return res.status(500).json({ message: 'Server error' });
-  }
-};
+exports.requireView     = guard((p) => p.view >= 1);
+exports.requireViewAll  = guard((p) => p.view >= 2);
+exports.requireCreate   = guard((p) => p.create && p.view >= 1);
+exports.requireEdit     = guard((p) => p.edit && p.view >= 1);
+exports.requireOptions  = guard((p) => (p.create || p.edit) && p.view >= 1);
+exports.requireDelete   = guard((p) => p.delete && p.view >= 1);
+exports.requireTopAdmin = guard((p) => p.top);
