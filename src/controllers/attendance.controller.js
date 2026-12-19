@@ -243,6 +243,7 @@ exports.clockOut = async (req, res) => {
     const [overdueTasks] = await db.query(
       `SELECT t.id FROM tasks t
        WHERE t.assigned_to = ?
+         AND t.deleted = 0
          AND t.deadline IS NOT NULL
          AND t.deadline <= CURDATE()
          AND t.is_active NOT IN (2, 3, 4)
@@ -1813,6 +1814,7 @@ exports.checkOverdueTasks = async (req, res) => {
          END AS pending_request_type
        FROM tasks t
        WHERE t.assigned_to = ?
+         AND t.deleted = 0
          AND t.deadline IS NOT NULL
          AND t.deadline <= CURDATE()
          AND t.is_active NOT IN (2, 3, 4)
