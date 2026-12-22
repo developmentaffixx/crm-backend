@@ -166,6 +166,21 @@ async function ensureServiceCapacity() {
       INDEX idx_rn_user (user_id, is_read, created_at)
     ) ENGINE=InnoDB`);
 
+    // One-time: switch the new Roles → Sales → "Service Replacements" toggle ON for the roles that
+    // already run this feature (Sales Head, Sales Coordinator, Finance, CEO) so nobody loses access.
+    // After this, the toggle is fully controlled from Roles & Permissions.
+    const [[seeded]] = await db.query("SELECT COUNT(*) AS n FROM capacity_settings WHERE setting_key = 'access_seeded'");
+    if (!seeded.n) {
+      const names = [DEFAULT_SETTINGS.sales_head_role, DEFAULT_SETTINGS.coordinator_role, DEFAULT_SETTINGS.finance_role, 'CEO']
+        .map((n) => n.trim().toLowerCase());
+      await db.query(
+        `INSERT IGNORE INTO role_submenu_permissions (role_id, module, submenu, can_access)
+         SELECT r.id, 'revenue', 'service_replacements', 1 FROM roles r WHERE LOWER(TRIM(r.name)) IN (?)`,
+        [names]
+      );
+      await db.query("INSERT IGNORE INTO capacity_settings (setting_key, setting_value) VALUES ('access_seeded', '1')");
+    }
+
     console.log('[service-capacity] tables verified/created');
   } catch (err) {
     console.error('[service-capacity] ensure failed (non-fatal):', err.code, err.message);

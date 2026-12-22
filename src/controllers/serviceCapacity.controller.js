@@ -20,9 +20,13 @@ const OPEN = "('open','overdue')";
 //  member      – Sales Executive: only requirements assigned to them, can update their stage
 async function resolveAccess(user) {
   const S = await C.getSettings();
-  const base = { S, level: 'member', all: false, configure: false, assign: false, stage: false, close: false, run: false };
+  const base = { S, level: 'member', all: false, configure: false, assign: false, stage: false, close: false, run: false, blocked: false };
   if (user.is_admin) {
     return { ...base, level: 'admin', all: true, configure: true, assign: true, stage: true, close: true, run: true };
+  }
+  // Settings → Roles & Permissions → Sales → "Service Replacements" switch (role, or per-user override)
+  if ((await getSubmenuAccess(user.id, 'revenue', 'service_replacements')) < 1) {
+    return { ...base, blocked: true };
   }
   const [[row]] = await db.query(
     'SELECT LOWER(TRIM(r.name)) AS role FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = ?', [user.id]);
@@ -43,6 +47,10 @@ async function resolveAccess(user) {
 exports.attachAccess = async (req, res, next) => {
   try {
     req.cap = await resolveAccess(req.user);
+    // Switched off for this user: only /access answers (so the screen can say so); everything else is refused
+    if (req.cap.blocked && req.path !== '/access') {
+      return res.status(403).json({ message: 'Service Replacements is not enabled for your role' });
+    }
     next();
   } catch (err) {
     console.error('service-capacity access error:', err);
