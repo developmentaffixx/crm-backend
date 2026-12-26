@@ -224,7 +224,7 @@ exports.generatePdf = async (req, res) => {
     if (processSections.length > 0) {
       checkNewPage(40);
       resetX();
-      const processTitle = quotation.service_type === 'seo' ? 'Our Process – What We Do' : 'Our Process';
+      const processTitle = String(quotation.service_type || '').split(',').includes('seo') ? 'Our Process – What We Do' : 'Our Process';
       doc.fontSize(14).font(FONT_BOLD).text(processTitle, LEFT_MARGIN, doc.y, { width: CONTENT_WIDTH });
       doc.moveDown(0.5);
 

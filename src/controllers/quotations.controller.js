@@ -27,7 +27,7 @@ exports.list = async (req, res) => {
     const params = [];
 
     if (status) { where += ' AND q.status = ?'; params.push(status); }
-    if (service_type) { where += ' AND q.service_type = ?'; params.push(service_type); }
+    if (service_type) { where += ' AND FIND_IN_SET(?, q.service_type)'; params.push(service_type); }
     if (search) {
       where += ' AND (q.quotation_number LIKE ? OR q.client_name LIKE ? OR q.service_title LIKE ?)';
       const s = `%${search}%`;
@@ -61,7 +61,7 @@ exports.list = async (req, res) => {
     // Summary stats (follow the service + search filters, but not status, so the cards stay meaningful)
     let summaryWhere = 'q.deleted = 0';
     const summaryParams = [];
-    if (service_type) { summaryWhere += ' AND q.service_type = ?'; summaryParams.push(service_type); }
+    if (service_type) { summaryWhere += ' AND FIND_IN_SET(?, q.service_type)'; summaryParams.push(service_type); }
     if (search) {
       summaryWhere += ' AND (q.quotation_number LIKE ? OR q.client_name LIKE ? OR q.service_title LIKE ?)';
       const s = `%${search}%`;
